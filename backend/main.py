@@ -23,7 +23,7 @@ from redis_client import redis_client
 from auth import get_current_player, generate_api_key, generate_player_id, store_player_key
 from game_logic import (
     calculate_turn_results, check_win_condition, generate_default_map,
-    spawn_robots_for_game, validate_role_assignment, validate_player_actions,
+    spawn_robots_for_game, robot_state_for_turn, validate_role_assignment, validate_player_actions,
     filter_robots_by_sight
 )
 from config import Config
@@ -789,11 +789,21 @@ async def process_turn(game_id: str, turn: int):
             if forfeiting_team is not None:
                 apply_forfeit(game_id, turn, results, forfeiting_team)
 
-        # Store results
-        redis_client.store_turn_results(game_id, turn, results)
-
         # Check win condition
         winner = check_win_condition(game_id)
+
+        if winner is None:
+            # Stunned robots recover for the next turn, except those still serving
+            # a respawn penalty. Done before results are stored, because the results
+            # endpoint reads robots live.
+            robots = redis_client.get_robots(game_id)
+            if robots:
+                for robot in robots:
+                    robot["state"] = robot_state_for_turn(robot, turn + 1)
+                redis_client.store_robots(game_id, robots)
+
+        # Store results
+        redis_client.store_turn_results(game_id, turn, results)
 
         if winner is not None:
             # Game is complete
@@ -804,13 +814,6 @@ async def process_turn(game_id: str, turn: int):
             redis_client.flip_initiative(game_id)
             redis_client.update_game_state(game_id, "in_progress")
             redis_client.mark_turn_started(game_id)
-
-            # Stunned robots recover at the start of each turn
-            robots = redis_client.get_robots(game_id)
-            if robots:
-                for robot in robots:
-                    robot["state"] = "active"
-                redis_client.store_robots(game_id, robots)
 
     except Exception as e:
         # Log error and update game state

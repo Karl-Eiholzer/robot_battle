@@ -114,8 +114,14 @@ Input data should include the following for each player for each Robot for each 
 The order established in this step should be repeated for every round of the turn.
 All Robots should appear once in the list.
 
+### Spawn hexes and respawning
+ * Every Robot's spawn hex (where it starts the game) is reserved for it. The map marks these hexes with terrain "spawn", `passable: false` and `spawn_team`
+ * No Robot may move or leap onto any spawn hex, including its own. Such a move is a validation error, and if submitted anyway it is treated like an obstructed hex (case 10). A Captain on its spawn hex therefore can't be captured
+ * Deploys never leave objects on spawn hexes
+ * "Sent home" (cases 1, 2, 8 and 13) means killed: the Robot moves to its own spawn hex, its `deaths` count goes up by one, and it is "Stunned" for the rest of the turn **plus `deaths` more full turns** (`respawn_until_turn` = current turn + deaths). Being stunned in place by an EMP (case 3) is not a death
+
 ### Evaluating single round for single Robot - Repeat for each round
-Stunned vs Active - all Robots should start the turn with a state of "Active" but may change to "Stunned" during the turn
+Stunned vs Active - all Robots start the turn "Active", except Robots still serving a respawn penalty, which start "Stunned". Any Robot may change to "Stunned" during the turn
  1. If Robot is in "Stunned" state: update replay file with animation type: "Stunned", do nothing and skip to next Robot in Order
  2. If Robot not in "Stunned" state: identify action with lowest round number where action status is not "Success" and evaluate that action, even if "round" for that action was prior round
 

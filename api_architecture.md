@@ -163,7 +163,9 @@ Roles determine which robot types a player controls.
   "position": [3, -1],         // [q, r] axial coordinates
   "energy": 2,
   "state": "active",           // "active" or "stunned"
-  "spawn_position": [1, -1]
+  "spawn_position": [1, -1],   // reserved hex; no robot may move onto it
+  "deaths": 0,                 // times sent back to spawn
+  "respawn_until_turn": 0      // stunned through this turn after a respawn
 }
 ```
 
@@ -402,7 +404,7 @@ Any player can call this once both teams are ready.
 - Calls `spawn_robots_for_game()` which places robots at spawn positions on the map
 - Calls `store_robots()` and `store_hex_objects([], ...)` (starts empty)
 - Sets game state to `in_progress`
-- Robots recover `state="active"` at the start of each turn
+- Robots recover `state="active"` at the start of each turn, unless still serving a respawn penalty (`respawn_until_turn >= turn`)
 
 ---
 

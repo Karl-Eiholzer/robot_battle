@@ -542,6 +542,75 @@ class FullGameTester:
 
         return True
 
+    # ==================== Test: Spawn Hexes ====================
+
+    def test_spawn_hexes(self):
+        self.log_section("Spawn Hexes Test")
+
+        game = self.create_game(max_players=2, team_size=1, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id = game["game_id"]
+        creator_key = game["api_key"]
+        opponent = self.join_game_by_code(game["team_1_invite_code"], "Opponent")
+        if not opponent:
+            self.log_error("Opponent failed to join")
+            return False
+        self.assign_roles(game_id, 0, {game["creator_player_id"]: "commander"}, creator_key)
+        self.assign_roles(game_id, 1, {opponent["player_id"]: "commander"}, opponent["api_key"])
+        spawn_result = self.spawn_robots(game_id, creator_key)
+        if not spawn_result or spawn_result.get("error"):
+            self.log_error(f"Spawn failed: {spawn_result}")
+            return False
+        state = self.get_initial_state(game_id, creator_key)
+        if not state:
+            self.log_error("No initial state")
+            return False
+
+        self.log_test("Spawn hexes are marked on the map")
+        hexes = state["map"]["hexes"]
+        marked = {(h["q"], h["r"]) for h in hexes if h.get("terrain") == "spawn"}
+        own = state["player_robots"]
+        own_spawns = {tuple(r["spawn_position"]) for r in own}
+        if own_spawns <= marked and all(not h["passable"] for h in hexes if h.get("terrain") == "spawn"):
+            self.log_success(f"{len(marked)} spawn hexes marked and impassable")
+        else:
+            self.log_error(f"Own spawns {own_spawns} not all marked in {marked}")
+
+        self.log_test("Robots track deaths")
+        if all(r.get("deaths") == 0 for r in own):
+            self.log_success("Every robot starts with deaths = 0")
+        else:
+            self.log_error(f"Missing or nonzero deaths: {[r.get('deaths') for r in own]}")
+
+        self.log_test("Moving onto another robot's spawn hex is flagged")
+        # Two of our robots spawn next to each other; step one onto its neighbor's spawn
+        mover, target = None, None
+        for a in own:
+            for b in own:
+                pa, pb = a["spawn_position"], b["spawn_position"]
+                d = (abs(pa[0] - pb[0]) + abs(pa[0] + pa[1] - pb[0] - pb[1]) + abs(pa[1] - pb[1])) // 2
+                if a is not b and d == 1:
+                    mover, target = a, pb
+                    break
+            if mover:
+                break
+        if not mover:
+            self.log_error("No two adjacent spawn hexes to test with")
+            return False
+        result = self.submit_moves(game_id, 0, [{
+            "robot_id": mover["robot_id"], "round_number": 0, "action_type": "move",
+            "before_position": mover["position"], "after_position": target, "deploy": None
+        }], creator_key)
+        if result and any("spawn hex" in e for e in result.get("validation_errors") or []):
+            self.log_success("Move onto a spawn hex flagged by validation")
+        else:
+            self.log_error(f"Expected a spawn hex validation error, got {result}")
+            return False
+
+        return True
+
     # ==================== Test: Turn Deadline and Forfeit ====================
 
     def test_turn_deadline_forfeit(self):
@@ -1074,6 +1143,7 @@ class FullGameTester:
         results = []
         results.append(("2v2 Game Flow", self.test_2v2_game_flow()))
         results.append(("1v1 Game Flow", self.test_1v1_game_flow()))
+        results.append(("Spawn Hexes", self.test_spawn_hexes()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))
         results.append(("Captain Capture Win", self.test_captain_capture_win()))

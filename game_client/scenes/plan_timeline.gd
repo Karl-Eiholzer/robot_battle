@@ -155,8 +155,7 @@ func _add_robot_row(robot_id: String, robot: Dictionary, row_name: String, edita
 	var steps = TurnInput.get_steps(robot_id)
 	var cursor = TurnInput.get_cursor(robot_id)
 
-	var stunned = robot.get("state", "active") == "stunned"
-	var name_btn = _make_button(row_name + (" (stunned)" if stunned else ""))
+	var name_btn = _make_button(row_name + TurnInput.stun_label(robot))
 	name_btn.toggle_mode = true
 	name_btn.button_pressed = is_selected
 	name_btn.custom_minimum_size = Vector2(110, CELL_SIZE.y)

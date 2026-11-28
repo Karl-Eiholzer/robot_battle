@@ -95,6 +95,29 @@ def is_in_map_bounds(map_data: Dict, position: List[int]) -> bool:
     return 0 <= q < width and 0 <= r < height
 
 
+def spawn_hexes(robots: List[Dict]) -> set:
+    """Every robot's reserved spawn hex, as (q, r) tuples. No robot may move onto one;
+    a robot only lands on its own when it is sent home."""
+    return {tuple(r["spawn_position"]) for r in robots if r.get("spawn_position")}
+
+
+def send_to_spawn(robot: Dict, current_turn: int):
+    """
+    Kill a robot: it respawns on its own spawn hex, stunned for the rest of this
+    turn, and then sits out one more full turn per time it has died
+    (1st death: the next turn, 2nd death: the next two, ...).
+    """
+    robot["deaths"] = robot.get("deaths", 0) + 1
+    robot["respawn_until_turn"] = current_turn + robot["deaths"]
+    robot["position"] = robot["spawn_position"][:]
+    robot["state"] = "stunned"
+
+
+def robot_state_for_turn(robot: Dict, turn: int) -> str:
+    """State a robot starts the given turn in: stunned while serving a respawn penalty"""
+    return "stunned" if robot.get("respawn_until_turn", 0) >= turn else "active"
+
+
 def establish_robot_order(robots: List[Dict], initiative_team: int) -> List[Dict]:
     """
     Sort robots by initiative order:
@@ -185,7 +208,7 @@ def _object_at(hex_objects: List[Dict], position: List[int], obj_type: str) -> O
 
 
 def _trigger_firewall(robot: Dict, position: List[int], hex_objects: List[Dict],
-                      hex_objects_destroyed: List[Dict]) -> bool:
+                      hex_objects_destroyed: List[Dict], current_turn: int) -> bool:
     """
     If a firewall piece is on position, it burns out and the robot is sent to its
     spawn hex, stunned. Hits either team. Returns True if the robot was caught.
@@ -195,8 +218,7 @@ def _trigger_firewall(robot: Dict, position: List[int], hex_objects: List[Dict],
         return False
     hex_objects_destroyed.append(firewall)
     hex_objects[:] = [o for o in hex_objects if o is not firewall]
-    robot["position"] = robot["spawn_position"][:]
-    robot["state"] = "stunned"
+    send_to_spawn(robot, current_turn)
     return True
 
 
@@ -238,12 +260,11 @@ def process_robot_action(
             robot_strength = ROBOT_TYPE_STATS[robot["type"]].strength
             if occupant_strength > robot_strength:
                 # Case 1 (variant): Standing on stronger enemy - stun and send to spawn
-                robot["position"] = robot["spawn_position"][:]
-                robot["state"] = "stunned"
+                send_to_spawn(robot, current_turn)
                 return robot, "Stunned", "stunned"
 
     if action_type == "wait":
-        if _trigger_firewall(robot, before_pos, hex_objects, hex_objects_destroyed):
+        if _trigger_firewall(robot, before_pos, hex_objects, hex_objects_destroyed, current_turn):
             # Case 2: Wait + Firewall - destroy firewall, stun, send to spawn
             return robot, "Stunned", "stunned"
 
@@ -271,7 +292,12 @@ def process_robot_action(
                 process_deploy_action(game_id=None, robot=robot, deploy=deploy,
                                       current_turn=current_turn,
                                       hex_objects_created=hex_objects_created)
-            return _trigger_firewall(robot, after_pos, hex_objects, hex_objects_destroyed)
+            return _trigger_firewall(robot, after_pos, hex_objects, hex_objects_destroyed, current_turn)
+
+        if tuple(after_pos) in spawn_hexes(all_robots):
+            # Spawn hexes are reserved: nobody steps or leaps onto one (an enemy
+            # Captain sitting on its spawn hex can't be captured there)
+            return robot, "Bump", "error"
 
         # Find robot at target position
         target_robot = get_robot_at_position(all_robots, after_pos)
@@ -329,8 +355,7 @@ def process_robot_action(
                 elif robot_strength > target_strength:
                     # Case 8: Power move - push enemy, robot moves in
                     # Enemy robot gets stunned and sent to spawn
-                    target_robot["position"] = target_robot["spawn_position"][:]
-                    target_robot["state"] = "stunned"
+                    send_to_spawn(target_robot, current_turn)
                     if caught_by_firewall():
                         # Case 13 after a push: the hex was also a firewall
                         return robot, "Stunned", "stunned"
@@ -514,6 +539,11 @@ def process_turn_with_robots(
                     "position": action["after_position"],
                 }
                 break
+
+        # Deploys never leave pieces on spawn hexes
+        reserved = spawn_hexes(robots)
+        round_hex_objects_created = [o for o in round_hex_objects_created
+                                     if tuple(o["position"]) not in reserved]
 
         # Apply created hex objects to the active list
         hex_objects.extend(round_hex_objects_created)
@@ -752,6 +782,16 @@ def generate_default_map(width: int, height: int, terrain_data: Dict[str, Any] =
 
     spawn_positions = get_spawn_positions(map_size, team_size)
 
+    # Mark the reserved spawn hexes so clients draw them and route around them
+    spawn_team_at = {tuple(pos): team for team, positions in spawn_positions.items()
+                     for pos in positions}
+    for hex_data in hexes:
+        team = spawn_team_at.get((hex_data["q"], hex_data["r"]))
+        if team is not None:
+            hex_data["terrain"] = "spawn"
+            hex_data["passable"] = False
+            hex_data["spawn_team"] = team
+
     return {
         "width": width,
         "height": height,
@@ -835,7 +875,9 @@ def spawn_robots_for_game(
                         "position": spawn_pos[:],
                         "energy": energy,
                         "state": "active",
-                        "spawn_position": spawn_pos[:]
+                        "spawn_position": spawn_pos[:],
+                        "deaths": 0,
+                        "respawn_until_turn": 0
                     }
                     all_robots.append(robot)
 
@@ -893,6 +935,8 @@ def validate_player_actions(
 
     map_data = redis_client.get_game_map(game_id) if game_id else None
 
+    reserved = spawn_hexes(robots)
+
     # Group actions by robot_id
     robot_actions: Dict[str, List[Dict]] = {}
     for action in actions:
@@ -947,6 +991,12 @@ def validate_player_actions(
         for action in robot_action_list:
             before = action.get("before_position")
             after = action.get("after_position")
+            if (action.get("action_type") == "move" and after is not None
+                    and tuple(after) in reserved):
+                errors.append(
+                    f"Robot {robot_id} round {action.get('round_number')} moves onto a "
+                    f"spawn hex (spawn hexes are reserved)"
+                )
             if (action.get("deploy") or {}).get("type") == "leap":
                 leap_count += 1
                 if map_data and after is not None and is_hex_obstructed(map_data, after):
