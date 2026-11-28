@@ -578,6 +578,16 @@ class FullGameTester:
         else:
             self.log_error(f"Own spawns {own_spawns} not all marked in {marked}")
 
+        self.log_test("Robots spawn on their role's hexes, Captain nearest the corner")
+        role_spawns = state["map"].get("role_spawn_positions", {})
+        mine = role_spawns.get("0", role_spawns.get(0, {})).get("commander", [])
+        captain = next((r for r in own if r["type"] == "captain"), None)
+        if captain and mine and captain["spawn_position"] == mine[0] and \
+                {tuple(r["spawn_position"]) for r in own} == {tuple(h) for h in mine}:
+            self.log_success(f"Commander's robots fill its corner, Captain at {mine[0]}")
+        else:
+            self.log_error(f"Spawns don't match role_spawn_positions: {mine}")
+
         self.log_test("Robots track deaths")
         if all(r.get("deaths") == 0 for r in own):
             self.log_success("Every robot starts with deaths = 0")
@@ -585,20 +595,12 @@ class FullGameTester:
             self.log_error(f"Missing or nonzero deaths: {[r.get('deaths') for r in own]}")
 
         self.log_test("Moving onto another robot's spawn hex is flagged")
-        # Two of our robots spawn next to each other; step one onto its neighbor's spawn
-        mover, target = None, None
-        for a in own:
-            for b in own:
-                pa, pb = a["spawn_position"], b["spawn_position"]
-                d = (abs(pa[0] - pb[0]) + abs(pa[0] + pa[1] - pb[0] - pb[1]) + abs(pa[1] - pb[1])) // 2
-                if a is not b and d == 1:
-                    mover, target = a, pb
-                    break
-            if mover:
-                break
-        if not mover:
-            self.log_error("No two adjacent spawn hexes to test with")
-            return False
+        # Spawn hexes never touch, so aim at the nearest teammate's spawn hex
+        def dist(pa, pb):
+            return (abs(pa[0] - pb[0]) + abs(pa[0] + pa[1] - pb[0] - pb[1]) + abs(pa[1] - pb[1])) // 2
+        mover = own[0]
+        target = min((r["spawn_position"] for r in own[1:]),
+                     key=lambda p: dist(p, mover["spawn_position"]))
         result = self.submit_moves(game_id, 0, [{
             "robot_id": mover["robot_id"], "round_number": 0, "action_type": "move",
             "before_position": mover["position"], "after_position": target, "deploy": None
@@ -941,10 +943,13 @@ class FullGameTester:
                 self.log_success("EMP deploy action processed successfully")
                 hex_objects = results.get("updated_hex_objects", [])
                 emp_objects = [o for o in (hex_objects or []) if o.get("type") == "emp"]
-                if len(emp_objects) == len(emp_hexes):
+                # Deploys leave nothing on spawn hexes
+                reserved = {tuple(r["spawn_position"]) for r in robots}
+                expected_emp = [h for h in emp_hexes if tuple(h) not in reserved]
+                if len(emp_objects) == len(expected_emp):
                     self.log_success(f"EMP covered all {len(emp_objects)} hexes")
                 else:
-                    self.log_error(f"EMP created {len(emp_objects)} objects, expected {len(emp_hexes)}")
+                    self.log_error(f"EMP created {len(emp_objects)} objects, expected {len(expected_emp)}")
 
                 self.log_test("Test Scout leap")
                 scout_key = next(p["key"] for p in players if p["id"] == scout["player_id"])
@@ -965,7 +970,8 @@ class FullGameTester:
                 pieces = [o["position"] for o in (defender_view.get("updated_hex_objects") or [])
                           if o.get("type") == "firewall"]
                 if burned and burned["position"] == defender["spawn_position"] \
-                        and first_piece not in pieces and len(pieces) == 3:
+                        and first_piece not in pieces \
+                        and sorted(pieces) == sorted(h for h in fw_hexes[1:] if tuple(h) not in reserved):
                     self.log_success("Stepping onto a firewall sent the Defender home and burned that one piece")
                 else:
                     self.log_error(f"Firewall step failed: defender {burned}, firewall pieces left {pieces}")

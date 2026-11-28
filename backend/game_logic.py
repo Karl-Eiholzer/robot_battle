@@ -682,46 +682,83 @@ def check_win_condition(game_id: str) -> Optional[int]:
 # ==================== Map Generation ====================
 
 MAP_SIZES = {
-    "small": (30, 20),
-    "medium": (27, 27),  # 2/3 of the original 40x40 after play-testing
-    "large": (60, 40)
+    # Each dimension 30% smaller than the previous 30x20 / 27x27 / 60x40
+    "small": (21, 14),
+    "medium": (19, 19),
+    "large": (42, 28)
 }
 
-# Spawn zone radius to keep clear of obstacles
-SPAWN_ZONE_RADIUS = 3
+# Obstacles are kept this far away from every spawn hex
+SPAWN_CLEAR_RADIUS = 2
 
 
-def get_spawn_positions(map_size: str, team_size: int) -> Dict[int, List[List[int]]]:
+def _role_spawn_anchors(width: int, height: int, team_size: int) -> Dict[str, List[int]]:
     """
-    Calculate spawn positions for each team.
-    Team 0 spawns on left side, Team 1 on right side.
-    Returns: {team: [list of spawn positions]}
+    Team 0's anchor hex for each role, one hex in from the map edge. Team 1 gets
+    the point mirror of these, so every role faces its counterpart across the map:
+    Captains (and the 1v1 Commander) in opposite corners, Huntsmen in the other
+    two corners, 3v3 Engineers at the middle of opposite sides.
     """
-    width, height = MAP_SIZES.get(map_size, MAP_SIZES["medium"])
+    anchors = {
+        "captain": [1, 1],
+        "commander": [1, 1],
+        "huntsman": [1, height - 2],
+        "engineer": [1, height // 2],
+    }
+    return {role: anchors[role] for role in PLAYER_ROLES.get(team_size, PLAYER_ROLES[2])}
 
-    # Count total robots per team based on roles
+
+def _mirror(pos: List[int], width: int, height: int) -> List[int]:
+    return [width - 1 - pos[0], height - 1 - pos[1]]
+
+
+def _robots_in_role(role) -> int:
+    return role.captain_count + role.scout_count + role.defender_count + role.engineer_count
+
+
+def get_role_spawn_positions(width: int, height: int,
+                             team_size: int) -> Dict[int, Dict[str, List[List[int]]]]:
+    """
+    Spawn hexes per team and role: {team: {role: [[q, r], ...]}}.
+
+    Each role's robots fill the hexes nearest its anchor. Spawn hexes are
+    impassable, so no two of them touch: every robot has free neighbors to
+    walk out through, and the spawns never wall off any other hex.
+    The first hex (closest to the anchor) goes to the role's first robot.
+    """
     roles = PLAYER_ROLES.get(team_size, PLAYER_ROLES[2])
-    robots_per_team = 0
-    for role in roles.values():
-        robots_per_team += (role.captain_count + role.scout_count +
-                            role.defender_count + role.engineer_count)
+    anchors = _role_spawn_anchors(width, height, team_size)
+    all_hexes = [[q, r] for q in range(width) for r in range(height)]
 
-    # Generate spawn positions: team 0 on left (q=1), team 1 on right (q=width-2).
-    # Robots are clustered tightly (spacing=2) around the vertical center.
-    team0_spawns = []
-    team1_spawns = []
+    taken: set = set()  # team 0's spawns and their mirrors
 
-    center_r = height // 2
-    spacing = 1  # Adjacent tiles — each player's robots spawn directly next to each other
-    half_span = (robots_per_team - 1) * spacing // 2
+    def blocked(pos):
+        # Too close to a spawn already placed, on either team
+        return any(tuple(n) in taken for n in hex_neighbors(pos) + [pos])
 
-    for i in range(robots_per_team):
-        r = center_r - half_span + i * spacing
-        r = max(1, min(height - 2, r))
-        team0_spawns.append([1, r])
-        team1_spawns.append([width - 2, r])
+    team0: Dict[str, List[List[int]]] = {}
+    for role_name, role in roles.items():
+        anchor = anchors[role_name]
+        candidates = sorted(all_hexes, key=lambda h: (hex_distance(h, anchor), h[0], h[1]))
+        chosen = []
+        for h in candidates:
+            if len(chosen) == _robots_in_role(role):
+                break
+            mirror = _mirror(h, width, height)
+            if blocked(h) or blocked(mirror) or hex_distance(h, mirror) <= 1:
+                continue
+            chosen.append(h)
+            taken.add(tuple(h))
+            taken.add(tuple(mirror))
+        team0[role_name] = chosen
 
-    return {0: team0_spawns, 1: team1_spawns}
+    team1 = {role: [_mirror(h, width, height) for h in hexes] for role, hexes in team0.items()}
+    return {0: team0, 1: team1}
+
+
+def flatten_spawn_positions(by_role: Dict[int, Dict[str, List[List[int]]]]) -> Dict[int, List[List[int]]]:
+    """All spawn hexes per team: {team: [[q, r], ...]}"""
+    return {team: [h for hexes in roles.values() for h in hexes] for team, roles in by_role.items()}
 
 
 def generate_default_map(width: int, height: int, terrain_data: Dict[str, Any] = None,
@@ -737,16 +774,18 @@ def generate_default_map(width: int, height: int, terrain_data: Dict[str, Any] =
         if map_size in MAP_SIZES:
             width, height = MAP_SIZES[map_size]
 
-    # Determine spawn zones to keep clear
+    team_size = 2
+    if game_variables:
+        team_size = game_variables.get("team_size", 2)
+
+    role_spawn_positions = get_role_spawn_positions(width, height, team_size)
+    spawn_positions = flatten_spawn_positions(role_spawn_positions)
+
+    # Keep the ground around every spawn hex clear of obstacles
     spawn_zones = set()
-    # Left side spawn zone (team 0)
-    for q in range(0, SPAWN_ZONE_RADIUS + 2):
-        for r in range(height):
-            spawn_zones.add((q, r))
-    # Right side spawn zone (team 1)
-    for q in range(width - SPAWN_ZONE_RADIUS - 2, width):
-        for r in range(height):
-            spawn_zones.add((q, r))
+    for positions in spawn_positions.values():
+        for pos in positions:
+            spawn_zones.update(tuple(h) for h in hexes_within_radius(pos, SPAWN_CLEAR_RADIUS))
 
     for q in range(width):
         for r in range(height):
@@ -776,12 +815,6 @@ def generate_default_map(width: int, height: int, terrain_data: Dict[str, Any] =
                 "occupied_by": None
             })
 
-    team_size = 2
-    if game_variables:
-        team_size = game_variables.get("team_size", 2)
-
-    spawn_positions = get_spawn_positions(map_size, team_size)
-
     # Mark the reserved spawn hexes so clients draw them and route around them
     spawn_team_at = {tuple(pos): team for team, positions in spawn_positions.items()
                      for pos in positions}
@@ -797,6 +830,7 @@ def generate_default_map(width: int, height: int, terrain_data: Dict[str, Any] =
         "height": height,
         "hexes": hexes,
         "spawn_positions": spawn_positions,
+        "role_spawn_positions": role_spawn_positions,  # {team: {role: [[q, r], ...]}}
         "spawn_points": [  # Backward compatibility
             {"q": 0, "r": 0, "player_slot": 1},
             {"q": width - 1, "r": 0, "player_slot": 2},
@@ -819,8 +853,12 @@ def spawn_robots_for_game(
     """
     team_size = game_variables.get("team_size", 2)
     starting_energy = game_variables.get("starting_energy", 2)
-    map_size = game_variables.get("map_size", "medium")
     roles_config = PLAYER_ROLES.get(team_size, PLAYER_ROLES[2])
+
+    # Per-role spawn hexes (maps made before corner spawns only have the team lists)
+    role_spawn_positions = {
+        int(team): roles for team, roles in (map_data.get("role_spawn_positions") or {}).items()
+    }
 
     spawn_positions = map_data.get("spawn_positions", {})
     # Convert keys from int to str if needed (JSON serialization)
@@ -841,6 +879,8 @@ def spawn_robots_for_game(
             role = roles_config.get(role_name)
             if not role:
                 continue
+            role_spawns = role_spawn_positions.get(team, {}).get(role_name)
+            role_idx = 0
 
             # Create robots for each type in this role
             robot_types = [
@@ -854,7 +894,9 @@ def spawn_robots_for_game(
                 stats = ROBOT_TYPE_STATS[robot_type]
                 for _ in range(count):
                     spawn_idx = robot_counter[team]
-                    if spawn_idx < len(team_spawn_list):
+                    if role_spawns is not None and role_idx < len(role_spawns):
+                        spawn_pos = role_spawns[role_idx]
+                    elif spawn_idx < len(team_spawn_list):
                         spawn_pos = team_spawn_list[spawn_idx]
                     else:
                         # Fallback spawn position
@@ -862,6 +904,7 @@ def spawn_robots_for_game(
                         spawn_pos = [side_q, spawn_idx]
 
                     robot_counter[team] += 1
+                    role_idx += 1
 
                     # Clamp starting energy to robot's max
                     energy = min(starting_energy, stats.max_energy)

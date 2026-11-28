@@ -4,9 +4,10 @@ Unit tests for spawn hexes and the respawn penalty (no Redis needed).
     cd backend && python test_spawn_rules.py
 """
 from game_logic import (
-    generate_default_map, process_robot_action, robot_state_for_turn,
-    send_to_spawn, validate_player_actions,
+    MAP_SIZES, generate_default_map, hex_distance, hex_neighbors, process_robot_action,
+    robot_state_for_turn, send_to_spawn, validate_player_actions,
 )
+from models import PLAYER_ROLES
 
 
 def make_robot(rid, team, rtype, pos, player="p0"):
@@ -113,12 +114,80 @@ def test_validation_rejects_moves_onto_spawn_hexes():
 
 
 def test_map_marks_spawn_hexes():
-    m = generate_default_map(30, 20, game_variables={"map_size": "small", "team_size": 2})
+    m = generate_default_map(21, 14, game_variables={"map_size": "small", "team_size": 2})
     spawns = {(tuple(p), int(t)) for t, ps in m["spawn_positions"].items() for p in ps}
     marked = {((h["q"], h["r"]), h["spawn_team"]) for h in m["hexes"] if h["terrain"] == "spawn"}
     assert marked == spawns
     assert all(not h["passable"] for h in m["hexes"] if h["terrain"] == "spawn")
 
+
+
+def all_maps():
+    for size, (w, h) in MAP_SIZES.items():
+        for team_size in PLAYER_ROLES:
+            yield size, team_size, w, h, generate_default_map(
+                w, h, game_variables={"map_size": size, "team_size": team_size})
+
+
+def test_maps_are_30_percent_smaller():
+    assert MAP_SIZES == {"small": (21, 14), "medium": (19, 19), "large": (42, 28)}
+
+
+def test_every_robot_gets_its_own_spawn_hex():
+    for size, team_size, w, h, m in all_maps():
+        for team in (0, 1):
+            roles = m["role_spawn_positions"][team]
+            for role_name, role in PLAYER_ROLES[team_size].items():
+                need = role.captain_count + role.scout_count + role.defender_count + role.engineer_count
+                assert len(roles[role_name]) == need, (size, team_size, role_name)
+        flat = [tuple(p) for ps in m["spawn_positions"].values() for p in ps]
+        assert len(flat) == len(set(flat))
+        assert all(0 <= q < w and 0 <= r < h for q, r in flat)
+
+
+def test_spawn_hexes_never_touch():
+    for size, team_size, w, h, m in all_maps():
+        flat = {tuple(p) for ps in m["spawn_positions"].values() for p in ps}
+        for q, r in flat:
+            assert not any(tuple(n) in flat for n in hex_neighbors([q, r])), (size, team_size, q, r)
+
+
+def test_roles_face_each_other_across_the_map():
+    corners = lambda w, h: {"tl": [0, 0], "bl": [0, h - 1], "tr": [w - 1, 0], "br": [w - 1, h - 1]}
+    for size, team_size, w, h, m in all_maps():
+        c = corners(w, h)
+        rs = m["role_spawn_positions"]
+        near = lambda team, role, corner: hex_distance(rs[team][role][0], c[corner]) <= 2
+        # Every team 1 hex is the point mirror of a team 0 hex
+        for role in rs[0]:
+            assert rs[1][role] == [[w - 1 - q, h - 1 - r] for q, r in rs[0][role]]
+        first = "commander" if team_size == 1 else "captain"
+        assert near(0, first, "tl") and near(1, first, "br"), (size, team_size)
+        if team_size >= 2:
+            assert near(0, "huntsman", "bl") and near(1, "huntsman", "tr"), (size, team_size)
+        if team_size == 3:
+            # Engineers: middle of the left and right sides, away from the corners
+            for team, q in ((0, 1), (1, w - 2)):
+                eq, er = rs[team]["engineer"][0]
+                assert eq == q and abs(er - (h - 1) / 2) <= 1, (size, team, eq, er)
+
+
+def test_every_spawn_can_reach_the_enemy():
+    for size, team_size, w, h, m in all_maps():
+        passable = {(x["q"], x["r"]) for x in m["hexes"] if x["passable"]}
+        spawns = m["spawn_positions"]
+        start = [tuple(n) for n in hex_neighbors(spawns[0][0]) if tuple(n) in passable]
+        seen, todo = set(start), list(start)
+        while todo:
+            cur = todo.pop()
+            for n in hex_neighbors(list(cur)):
+                if tuple(n) in passable and tuple(n) not in seen:
+                    seen.add(tuple(n))
+                    todo.append(tuple(n))
+        for team in (0, 1):
+            for pos in spawns[team]:
+                exits = [tuple(n) for n in hex_neighbors(pos) if tuple(n) in passable]
+                assert exits and any(e in seen for e in exits), (size, team_size, pos)
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
