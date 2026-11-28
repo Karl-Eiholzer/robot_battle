@@ -137,7 +137,7 @@ Processing earliest action that has not been recorded as "Success":
  8. If "move" action and **Coordinates After Action** have same hex coordinates as a Robot on opposing team and opposing Robot has lower strength score than Robot being processed: process deploy action (if any), record action status as "Success", coordinates change to **Coordinates After Action**, update replay file with animation type: "Power Move", and skip to next Robot in Order
  9. If "move" action and **Coordinates After Action** have same hex coordinates as a Robot on opposing team and opposing Robot has higher strength score than Robot being processed: do not process the deploy action (if any), record action status as "Fail", coordinates of robot being processed remain **Coordinates Before Action**, update replay file with animation type: "Bump", and skip to next Robot in Order
  10. If "move" action and **Coordinates After Action** have same hex coordinates as "obstructed" hex: record action status as "Error", coordinates of robot being processed remain **Coordinates Before Action**, log an error for the game, update replay file with animation type: "Bump", and skip to next Robot in Order
- 11. If "move" action and **Coordinates After Action** have same hex coordinates as "Supply Drop" object, add one energy to the Robot energy count, delete the "Supply Drop" object, process deploy action (if any), record action status as "Success", coordinates change to **Coordinates After Action**, update replay file with animation type: "Move", and skip to next Robot in Order
+ 11. If "move" action and **Coordinates After Action** have same hex coordinates as a "Supply Drop" object dropped by the **other** team (enemy steals it), add one energy to the Robot energy count, delete the "Supply Drop" object, process deploy action (if any), record action status as "Success", coordinates change to **Coordinates After Action**, update replay file with animation type: "Move", and skip to next Robot in Order
  12. If none of the above, record action as "Error", log an error for the game, coordinates of robot being processed remain **Coordinates Before Action**, update replay file with animation type: "Puzzled", and skip to next Robot in Order
  13. If "move" action (a step, or a Scout's leap landing) and **Coordinates After Action** has a "Firewall" object, after any collision with a robot there has been resolved (a capture still wins; a power move still pushes the enemy home): delete that "Firewall" object, change the hex location of the Robot being processed to where it started at the beginning of the first turn of the game, set state to "Stunned", update replay file with animation type: "Stunned", and skip to next Robot in Order. A leap still spends its energy; no other deploy is processed. Hexes a leap passes over are never checked
 
@@ -150,7 +150,8 @@ Deploy action is "EMP":
  - assign "Firewall" object to all hexes identified by the submitted JSON
 
  Deploy action is "Supply Drop":
- - assign "Supply Drop" object to the hex identified by the submitted JSON
+ - assign "Supply Drop" object to the hex identified by the submitted JSON (it records the dropping team). The hex must be passable and not a spawn hex
+ - Team pickup rule: after every robot's action, and after each round's new objects are placed, any "Supply Drop" on the same hex as a robot of the dropping team (any state) gives that robot one energy and is deleted. A robot at maximum energy doesn't collect it; the crate stays
 
 ### Creation of replay file for each players
 As the actions are processed for each round for each turn, a replay file should be built so that the players can see the turn replayed after it downloads.

@@ -616,7 +616,10 @@ func get_valid_deploy_targets(robot_id: String, from_hex: Vector2i) -> Array:
 		"firewall":
 			result.append_array(HexMath.hex_ring(from_hex, 4))
 		"supply_drop":
-			result = HexMath.axial_neighbors(from_hex)
+			# Not on water, forest or spawn hexes (the crate would be lost)
+			for h in HexMath.axial_neighbors(from_hex):
+				if is_hex_passable(h):
+					result.append(h)
 		"leap":
 			# Straight-line distance 2-3, over anything; only the landing hex must be open
 			for radius in range(LEAP_MIN, LEAP_MAX + 1):

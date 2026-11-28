@@ -613,6 +613,80 @@ class FullGameTester:
 
         return True
 
+    # ==================== Test: Supply Drop onto a Teammate ====================
+
+    def test_supply_drop_on_teammate(self):
+        self.log_section("Supply Drop onto a Teammate Test")
+
+        game = self.create_game(max_players=2, team_size=1, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id, key = game["game_id"], game["api_key"]
+        opponent = self.join_game_by_code(game["team_1_invite_code"], "Opponent")
+        if not opponent:
+            self.log_error("Opponent failed to join")
+            return False
+        self.assign_roles(game_id, 0, {game["creator_player_id"]: "commander"}, key)
+        self.assign_roles(game_id, 1, {opponent["player_id"]: "commander"}, opponent["api_key"])
+        self.spawn_robots(game_id, key)
+        state = self.get_initial_state(game_id, key)
+        if not state:
+            self.log_error("No initial state")
+            return False
+
+        def dist(a, b):
+            return (abs(a[0] - b[0]) + abs(a[0] + a[1] - b[0] - b[1]) + abs(a[1] - b[1])) // 2
+
+        def open_neighbors(pos):
+            return [[pos[0] + dq, pos[1] + dr]
+                    for dq, dr in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, -1), (-1, 1)]
+                    if (pos[0] + dq, pos[1] + dr) in open_hexes]
+
+        open_hexes = {(h["q"], h["r"]) for h in state["map"]["hexes"] if h["passable"]}
+        own = state["player_robots"]
+        engineers = [r for r in own if r["type"] == "engineer"]
+        scouts = [r for r in own if r["type"] == "scout"]
+        # Engineer and Scout each step off spawn so they end up side by side
+        plan = next(((e, s, y, x) for e in engineers for s in scouts
+                     for y in open_neighbors(e["position"]) for x in open_neighbors(s["position"])
+                     if x != y and dist(x, y) == 1), None)
+        if not plan:
+            self.log_error("No engineer/scout pair can meet in one step")
+            return False
+        eng, scout, y, x = plan
+
+        self.log_test("Engineer drops a crate on the hex a teammate is standing on")
+        actions = [
+            {"robot_id": eng["robot_id"], "round_number": 0, "action_type": "move",
+             "before_position": eng["position"], "after_position": y, "deploy": None},
+            {"robot_id": scout["robot_id"], "round_number": 0, "action_type": "move",
+             "before_position": scout["position"], "after_position": x, "deploy": None},
+            {"robot_id": eng["robot_id"], "round_number": 1, "action_type": "wait",
+             "before_position": y, "after_position": y,
+             "deploy": {"type": "supply_drop", "target_hexes": [x]}},
+        ]
+        result = self.submit_moves(game_id, 0, actions, key)
+        if not result or result.get("error") or result.get("validation_errors"):
+            self.log_error(f"Submit failed: {result}")
+            return False
+        self.submit_moves(game_id, 0, [], opponent["api_key"])
+        results = self.poll_results(game_id, 0, key, timeout=20)
+        if not results:
+            self.log_error("No results")
+            return False
+
+        after = {r["robot_id"]: r for r in results["updated_robots"]}
+        crates = [o for o in results.get("updated_hex_objects") or [] if o["type"] == "supply_drop"]
+        got = after[scout["robot_id"]]
+        if got["position"] == x and got["energy"] == scout["energy"] + 1 and not crates \
+                and after[eng["robot_id"]]["energy"] == eng["energy"] - 1:
+            self.log_success(f"Scout at {x} collected the crate: energy {scout['energy']} -> {got['energy']}")
+        else:
+            self.log_error(f"Crate not collected: scout {got}, crates left {crates}")
+            return False
+        return True
+
     # ==================== Test: Turn Deadline and Forfeit ====================
 
     def test_turn_deadline_forfeit(self):
@@ -1150,6 +1224,7 @@ class FullGameTester:
         results.append(("2v2 Game Flow", self.test_2v2_game_flow()))
         results.append(("1v1 Game Flow", self.test_1v1_game_flow()))
         results.append(("Spawn Hexes", self.test_spawn_hexes()))
+        results.append(("Supply Drop on Teammate", self.test_supply_drop_on_teammate()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))
         results.append(("Captain Capture Win", self.test_captain_capture_win()))

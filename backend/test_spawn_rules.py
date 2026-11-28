@@ -1,11 +1,11 @@
 """
-Unit tests for spawn hexes and the respawn penalty (no Redis needed).
+Unit tests for spawn hexes, the respawn penalty and supply drops (no Redis needed).
 
     cd backend && python test_spawn_rules.py
 """
 from game_logic import (
-    MAP_SIZES, generate_default_map, hex_distance, hex_neighbors, process_robot_action,
-    robot_state_for_turn, send_to_spawn, validate_player_actions,
+    MAP_SIZES, collect_team_supply_drops, generate_default_map, hex_distance, hex_neighbors,
+    process_robot_action, robot_state_for_turn, send_to_spawn, validate_player_actions,
 )
 from models import PLAYER_ROLES
 
@@ -188,6 +188,85 @@ def test_every_spawn_can_reach_the_enemy():
             for pos in spawns[team]:
                 exits = [tuple(n) for n in hex_neighbors(pos) if tuple(n) in passable]
                 assert exits and any(e in seen for e in exits), (size, team_size, pos)
+
+
+def crate(pos, team, player="p0"):
+    return {"type": "supply_drop", "position": list(pos), "created_turn": 0,
+            "created_by": player, "team": team}
+
+
+def test_crate_dropped_onto_teammate_is_collected():
+    mate = make_robot("m", 0, "defender", (1, 1))
+    mate["position"], mate["energy"] = [4, 4], 1
+    objs, destroyed = [crate([4, 4], 0)], []
+    collect_team_supply_drops([mate], objs, destroyed)
+    assert mate["energy"] == 2 and objs == [] and len(destroyed) == 1
+
+
+def test_stunned_teammate_still_collects():
+    mate = make_robot("m", 0, "scout", (1, 1))
+    mate["position"], mate["energy"], mate["state"] = [4, 4], 0, "stunned"
+    objs = [crate([4, 4], 0)]
+    collect_team_supply_drops([mate], objs, [])
+    assert mate["energy"] == 1 and objs == []
+
+
+def test_full_teammate_leaves_crate():
+    mate = make_robot("m", 0, "captain", (1, 1))  # captain max energy is 2
+    mate["position"], mate["energy"] = [4, 4], 2
+    objs = [crate([4, 4], 0)]
+    collect_team_supply_drops([mate], objs, [])
+    assert mate["energy"] == 2 and len(objs) == 1
+    mate["energy"] = 1  # spent some: the waiting crate is collected next check
+    collect_team_supply_drops([mate], objs, [])
+    assert mate["energy"] == 2 and objs == []
+
+
+def test_enemy_standing_on_crate_does_not_collect():
+    enemy = make_robot("e", 1, "scout", (9, 9), player="p1")
+    enemy["position"], enemy["energy"] = [4, 4], 0
+    objs = [crate([4, 4], 0)]
+    collect_team_supply_drops([enemy], objs, [])
+    assert enemy["energy"] == 0 and len(objs) == 1
+
+
+def test_crate_team_from_player_for_old_crates():
+    mate = make_robot("m", 0, "scout", (1, 1))
+    mate["position"], mate["energy"] = [4, 4], 0
+    old = crate([4, 4], 0)
+    del old["team"]
+    objs = [old]
+    collect_team_supply_drops([mate], objs, [])
+    assert mate["energy"] == 1
+
+
+def test_enemy_moving_onto_crate_steals_it():
+    enemy = make_robot("e", 1, "scout", (9, 9), player="p1")
+    enemy["position"], enemy["energy"] = [4, 4], 0
+    objs = [crate([5, 4], 0)]
+    _, anim, status = act(enemy, move(enemy, [5, 4]), [enemy], hex_objects=objs)
+    assert (anim, status) == ("Move", "success") and enemy["energy"] == 1 and objs == []
+
+
+def test_teammate_moving_onto_crate_is_left_to_collection():
+    mate = make_robot("m", 0, "scout", (1, 1))
+    mate["position"], mate["energy"] = [4, 4], 0
+    objs = [crate([5, 4], 0)]
+    act(mate, move(mate, [5, 4]), [mate], hex_objects=objs)
+    assert mate["position"] == [5, 4] and len(objs) == 1  # collected right after the action
+    collect_team_supply_drops([mate], objs, [])
+    assert mate["energy"] == 1 and objs == []
+
+
+def test_crate_cannot_target_spawn_hex():
+    eng = make_robot("g", 0, "engineer", (1, 1))
+    eng["position"] = [3, 3]
+    other = make_robot("o", 1, "scout", (3, 4), player="p1")
+    action = {"robot_id": "g", "round_number": 0, "action_type": "wait",
+              "before_position": [3, 3], "after_position": [3, 3],
+              "deploy": {"type": "supply_drop", "target_hexes": [[3, 4]]}}
+    errors = validate_player_actions("p0", [action], [eng, other], game_id=None)
+    assert any("Supply Drop can't go" in e for e in errors), errors
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -190,7 +190,8 @@ def process_deploy_action(
                 "type": "supply_drop",
                 "position": pos,
                 "created_turn": current_turn,
-                "created_by": robot["player_id"]
+                "created_by": robot["player_id"],
+                "team": robot["team"]
             }
             hex_objects_created.append(obj)
 
@@ -198,6 +199,36 @@ def process_deploy_action(
     # this only runs when that move succeeds, so a blocked leap costs no energy.
 
     return True
+
+
+# ==================== Supply Drops ====================
+
+def supply_drop_team(crate: Dict, robots: List[Dict]) -> Optional[int]:
+    """Team of the Engineer that dropped a crate (older crates only record the player)"""
+    if crate.get("team") is not None:
+        return crate["team"]
+    owner = next((r for r in robots if r["player_id"] == crate.get("created_by")), None)
+    return owner["team"] if owner else None
+
+
+def collect_team_supply_drops(robots: List[Dict], hex_objects: List[Dict],
+                              hex_objects_destroyed: List[Dict]):
+    """
+    Whenever a crate shares a hex with a robot of the dropping team (moved there,
+    waiting there, stunned there, or the crate was dropped onto it), that robot
+    gains 1 energy and the crate is used up. A robot already at full energy
+    leaves the crate for a teammate who can use it.
+    """
+    for crate in [o for o in hex_objects if o["type"] == "supply_drop"]:
+        team = supply_drop_team(crate, robots)
+        taker = next((r for r in robots
+                      if r["position"] == crate["position"] and r["team"] == team
+                      and r["energy"] < ROBOT_TYPE_STATS[r["type"]].max_energy), None)
+        if taker is None:
+            continue
+        taker["energy"] += 1
+        hex_objects_destroyed.append(crate)
+        hex_objects[:] = [o for o in hex_objects if o is not crate]
 
 
 # ==================== Core Turn Processing ====================
@@ -316,8 +347,9 @@ def process_robot_action(
             supply_obj = next((o for o in hex_objects
                                if o["position"] == after_pos and o["type"] == "supply_drop"), None)
 
-            if supply_obj:
-                # Case 11: Move to supply drop - gain energy
+            if supply_obj and supply_drop_team(supply_obj, all_robots) != robot["team"]:
+                # Case 11: Move onto an enemy crate - steal its energy (a teammate's
+                # crate is collected by collect_team_supply_drops after the action)
                 stats = ROBOT_TYPE_STATS[robot["type"]]
                 robot["energy"] = min(robot["energy"] + 1, stats.max_energy)
                 hex_objects_destroyed.append(supply_obj)
@@ -527,6 +559,9 @@ def process_turn_with_robots(
             }
             replay_rounds[round_num].append(replay_frame)
 
+            # Teammates collect crates they share a hex with
+            collect_team_supply_drops(robots, hex_objects, round_hex_objects_destroyed)
+
             # Check win condition
             if status == "win":
                 winner = robot_id
@@ -548,6 +583,8 @@ def process_turn_with_robots(
         # Apply created hex objects to the active list
         hex_objects.extend(round_hex_objects_created)
         hex_objects_created_all.extend(round_hex_objects_created)
+        # A crate dropped straight onto a teammate is collected at once
+        collect_team_supply_drops(robots, hex_objects, round_hex_objects_destroyed)
         hex_objects_destroyed_all.extend(round_hex_objects_destroyed)
 
         if winner:
@@ -1021,6 +1058,11 @@ def validate_player_actions(
                     )
                 else:
                     errors.extend(validate_deploy_area(robot_id, action, deploy))
+                    if deploy_type == "supply_drop" and any(
+                            tuple(h) in reserved or (map_data and is_hex_obstructed(map_data, h))
+                            for h in deploy.get("target_hexes") or []):
+                        errors.append(f"Robot {robot_id} Supply Drop can't go on water, "
+                                      f"forest, a spawn hex or off the map")
                 deploy_count += 1
 
         # Check energy for deploys
