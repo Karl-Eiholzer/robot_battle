@@ -54,7 +54,7 @@ While the game is in development, certain variables need to be changeable to tes
 
 The JSON posted to the API from the Godot Client by the player who initiates a new game will include variables which affect game set-up. These variables include:
 * **Team Size** number of players on each team (2 or 3). Default 2
-* **Map Size** defined by the number of tiles high and number of tiles wide. Default "medium" (27 height 27 width). Choice of "small" (20 height by 30 width) or "Large" (40 height 60 width).
+* **Map Size** defined by the number of tiles high and number of tiles wide. Default "medium" (19 height 19 width). Choice of "small" (14 height by 21 width) or "Large" (28 height 42 width).
 * **Input Time** amount of time each player has to enter their actions. Default 120 seconds.
 * **Review Time** amount of time each player has to view the replay at the end of the Turn
 * **Energy Points** number of energy points each Robot starts with, between 0 and 3 (up to that Robot type's maximum), default to 2
@@ -114,8 +114,15 @@ Input data should include the following for each player for each Robot for each 
 The order established in this step should be repeated for every round of the turn.
 All Robots should appear once in the list.
 
+### Spawn hexes and respawning
+ * Spawn locations: each player's robots spawn in a cluster at that role's anchor, and team 1 mirrors team 0 through the map center. Captains (and the 1v1 Commander) spawn in opposite corners, Huntsmen in the other two corners, and 3v3 Engineers at the middle of the left and right sides. A role's first robot (the Captain, for the Captain role) gets the hex nearest the anchor. No two spawn hexes touch, so every robot can walk out. Obstacles are kept 2 hexes clear of every spawn hex. The map stores these as `role_spawn_positions` `{team: {role: [[q, r], ...]}}`
+ * Every Robot's spawn hex (where it starts the game) is reserved for it. The map marks these hexes with terrain "spawn", `passable: false` and `spawn_team`
+ * No Robot may move or leap onto any spawn hex, including its own. Such a move is a validation error, and if submitted anyway it is treated like an obstructed hex (case 10). A Captain on its spawn hex therefore can't be captured
+ * Deploys never leave objects on spawn hexes
+ * "Sent home" (cases 1, 2, 8 and 13) means killed: the Robot moves to its own spawn hex, its `deaths` count goes up by one, and it is "Stunned" for the rest of the turn **plus `deaths` more full turns** (`respawn_until_turn` = current turn + deaths). Being stunned in place by an EMP (case 3) is not a death
+
 ### Evaluating single round for single Robot - Repeat for each round
-Stunned vs Active - all Robots should start the turn with a state of "Active" but may change to "Stunned" during the turn
+Stunned vs Active - all Robots start the turn "Active", except Robots still serving a respawn penalty, which start "Stunned". Any Robot may change to "Stunned" during the turn
  1. If Robot is in "Stunned" state: update replay file with animation type: "Stunned", do nothing and skip to next Robot in Order
  2. If Robot not in "Stunned" state: identify action with lowest round number where action status is not "Success" and evaluate that action, even if "round" for that action was prior round
 

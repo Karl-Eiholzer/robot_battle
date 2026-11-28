@@ -422,7 +422,7 @@ func _update_robot_card() -> void:
 	var max_energy = TurnInput.ROBOT_STATS.get(rtype, {}).get("max_energy", 0)
 	var r = TurnInput.get_cursor(robot_id)
 	var lines: Array = [
-		"%s%s" % [rtype.capitalize(), "  (STUNNED)" if robot.get("state", "") == "stunned" else ""],
+		"%s%s" % [rtype.capitalize(), TurnInput.stun_label(robot).to_upper()],
 		"Moves: %d of %d used" % [TurnInput.count_moves_planned(robot_id), TurnInput.get_max_moves(robot_id)],
 		"Energy: %d/%d" % [int(robot.get("energy", 0)), max_energy],
 	]

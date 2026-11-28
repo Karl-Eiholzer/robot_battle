@@ -102,7 +102,10 @@ class Robot(BaseModel):
     position: List[int]  # [q, r] axial coordinates
     energy: int
     state: str = "active"  # active, stunned
-    spawn_position: List[int]  # [q, r] starting position
+    spawn_position: List[int]  # [q, r] starting position, reserved for this robot
+    deaths: int = 0  # times sent back to spawn
+    # Last turn this robot sits out after its latest respawn (0 = none)
+    respawn_until_turn: int = 0
 
 
 class DeployAction(BaseModel):

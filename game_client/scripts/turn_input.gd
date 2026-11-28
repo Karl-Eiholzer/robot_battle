@@ -196,6 +196,22 @@ func get_max_moves(robot_id: String) -> int:
 	var robot_type = robot.get("type", "captain")
 	return ROBOT_STATS.get(robot_type, {}).get("moves_per_turn", 3)
 
+# Turns (including this one) a respawned robot still sits out; 0 if it can act
+# or is only stunned for this turn (e.g. by an EMP).
+func respawn_turns_left(robot: Dictionary) -> int:
+	if robot.get("state", "active") != "stunned":
+		return 0
+	return maxi(0, int(robot.get("respawn_until_turn", 0)) - GameState.current_turn + 1)
+
+# " (stunned)" / " (respawning: 2 turns)" suffix for robot labels.
+func stun_label(robot: Dictionary) -> String:
+	var left = respawn_turns_left(robot)
+	if left > 0:
+		return " (respawning: %d turn%s)" % [left, "" if left == 1 else "s"]
+	if robot.get("state", "active") == "stunned":
+		return " (stunned)"
+	return ""
+
 func count_moves_planned(robot_id: String) -> int:
 	var count = 0
 	for step in get_steps(robot_id):

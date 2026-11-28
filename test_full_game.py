@@ -542,6 +542,77 @@ class FullGameTester:
 
         return True
 
+    # ==================== Test: Spawn Hexes ====================
+
+    def test_spawn_hexes(self):
+        self.log_section("Spawn Hexes Test")
+
+        game = self.create_game(max_players=2, team_size=1, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id = game["game_id"]
+        creator_key = game["api_key"]
+        opponent = self.join_game_by_code(game["team_1_invite_code"], "Opponent")
+        if not opponent:
+            self.log_error("Opponent failed to join")
+            return False
+        self.assign_roles(game_id, 0, {game["creator_player_id"]: "commander"}, creator_key)
+        self.assign_roles(game_id, 1, {opponent["player_id"]: "commander"}, opponent["api_key"])
+        spawn_result = self.spawn_robots(game_id, creator_key)
+        if not spawn_result or spawn_result.get("error"):
+            self.log_error(f"Spawn failed: {spawn_result}")
+            return False
+        state = self.get_initial_state(game_id, creator_key)
+        if not state:
+            self.log_error("No initial state")
+            return False
+
+        self.log_test("Spawn hexes are marked on the map")
+        hexes = state["map"]["hexes"]
+        marked = {(h["q"], h["r"]) for h in hexes if h.get("terrain") == "spawn"}
+        own = state["player_robots"]
+        own_spawns = {tuple(r["spawn_position"]) for r in own}
+        if own_spawns <= marked and all(not h["passable"] for h in hexes if h.get("terrain") == "spawn"):
+            self.log_success(f"{len(marked)} spawn hexes marked and impassable")
+        else:
+            self.log_error(f"Own spawns {own_spawns} not all marked in {marked}")
+
+        self.log_test("Robots spawn on their role's hexes, Captain nearest the corner")
+        role_spawns = state["map"].get("role_spawn_positions", {})
+        mine = role_spawns.get("0", role_spawns.get(0, {})).get("commander", [])
+        captain = next((r for r in own if r["type"] == "captain"), None)
+        if captain and mine and captain["spawn_position"] == mine[0] and \
+                {tuple(r["spawn_position"]) for r in own} == {tuple(h) for h in mine}:
+            self.log_success(f"Commander's robots fill its corner, Captain at {mine[0]}")
+        else:
+            self.log_error(f"Spawns don't match role_spawn_positions: {mine}")
+
+        self.log_test("Robots track deaths")
+        if all(r.get("deaths") == 0 for r in own):
+            self.log_success("Every robot starts with deaths = 0")
+        else:
+            self.log_error(f"Missing or nonzero deaths: {[r.get('deaths') for r in own]}")
+
+        self.log_test("Moving onto another robot's spawn hex is flagged")
+        # Spawn hexes never touch, so aim at the nearest teammate's spawn hex
+        def dist(pa, pb):
+            return (abs(pa[0] - pb[0]) + abs(pa[0] + pa[1] - pb[0] - pb[1]) + abs(pa[1] - pb[1])) // 2
+        mover = own[0]
+        target = min((r["spawn_position"] for r in own[1:]),
+                     key=lambda p: dist(p, mover["spawn_position"]))
+        result = self.submit_moves(game_id, 0, [{
+            "robot_id": mover["robot_id"], "round_number": 0, "action_type": "move",
+            "before_position": mover["position"], "after_position": target, "deploy": None
+        }], creator_key)
+        if result and any("spawn hex" in e for e in result.get("validation_errors") or []):
+            self.log_success("Move onto a spawn hex flagged by validation")
+        else:
+            self.log_error(f"Expected a spawn hex validation error, got {result}")
+            return False
+
+        return True
+
     # ==================== Test: Turn Deadline and Forfeit ====================
 
     def test_turn_deadline_forfeit(self):
@@ -872,10 +943,13 @@ class FullGameTester:
                 self.log_success("EMP deploy action processed successfully")
                 hex_objects = results.get("updated_hex_objects", [])
                 emp_objects = [o for o in (hex_objects or []) if o.get("type") == "emp"]
-                if len(emp_objects) == len(emp_hexes):
+                # Deploys leave nothing on spawn hexes
+                reserved = {tuple(r["spawn_position"]) for r in robots}
+                expected_emp = [h for h in emp_hexes if tuple(h) not in reserved]
+                if len(emp_objects) == len(expected_emp):
                     self.log_success(f"EMP covered all {len(emp_objects)} hexes")
                 else:
-                    self.log_error(f"EMP created {len(emp_objects)} objects, expected {len(emp_hexes)}")
+                    self.log_error(f"EMP created {len(emp_objects)} objects, expected {len(expected_emp)}")
 
                 self.log_test("Test Scout leap")
                 scout_key = next(p["key"] for p in players if p["id"] == scout["player_id"])
@@ -896,7 +970,8 @@ class FullGameTester:
                 pieces = [o["position"] for o in (defender_view.get("updated_hex_objects") or [])
                           if o.get("type") == "firewall"]
                 if burned and burned["position"] == defender["spawn_position"] \
-                        and first_piece not in pieces and len(pieces) == 3:
+                        and first_piece not in pieces \
+                        and sorted(pieces) == sorted(h for h in fw_hexes[1:] if tuple(h) not in reserved):
                     self.log_success("Stepping onto a firewall sent the Defender home and burned that one piece")
                 else:
                     self.log_error(f"Firewall step failed: defender {burned}, firewall pieces left {pieces}")
@@ -1074,6 +1149,7 @@ class FullGameTester:
         results = []
         results.append(("2v2 Game Flow", self.test_2v2_game_flow()))
         results.append(("1v1 Game Flow", self.test_1v1_game_flow()))
+        results.append(("Spawn Hexes", self.test_spawn_hexes()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))
         results.append(("Captain Capture Win", self.test_captain_capture_win()))

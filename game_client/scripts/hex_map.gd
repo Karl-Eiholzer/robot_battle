@@ -37,6 +37,8 @@ const HEX_OBJECT_COLORS: Dictionary = {
 var _hex_coords: Dictionary = {}
 # hex_terrain: Dictionary  Vector2i -> String
 var _hex_terrain: Dictionary = {}
+# Reserved spawn hexes: Vector2i -> team (no robot may move onto one)
+var _hex_spawn_team: Dictionary = {}
 # visible_hexes: set of Vector2i (for fog of war)
 var _visible_hexes: Dictionary = {}
 # highlight_hexes: Dictionary  Vector2i -> Color  (deploy targeting)
@@ -96,6 +98,8 @@ func _build_hex_grid() -> void:
 		var coord = Vector2i(q, r)
 		_hex_coords[coord] = true
 		_hex_terrain[coord] = hex_data.get("terrain", "default")
+		if hex_data.has("spawn_team"):
+			_hex_spawn_team[coord] = int(hex_data["spawn_team"])
 
 # Returns true if hex exists in the map grid.
 func has_hex(hex: Vector2i) -> bool:
@@ -484,6 +488,18 @@ func _draw_hex(coord: Vector2i) -> void:
 	var border_color = Color(0, 0, 0, 0.25) if is_hex_visible else Color(0, 0, 0, 0.1)
 	draw_polyline(_close_polygon(points), border_color, 1.0)
 
+	# Spawn hex: inner ring in the team's color plus a "no entry" bar
+	if coord in _hex_spawn_team:
+		var tc: Color = RobotSprite.TEAM_COLORS.get(_hex_spawn_team[coord], {}).get("captain", Color.WHITE)
+		if not is_hex_visible:
+			tc.a = 0.5
+		var inner = PackedVector2Array()
+		for p in points:
+			inner.append(center + (p - center) * 0.8)
+		draw_polyline(_close_polygon(inner), tc, 3.0)
+		draw_line(center + Vector2(-HEX_SIZE * 0.45, 0), center + Vector2(HEX_SIZE * 0.45, 0),
+			Color(tc.r, tc.g, tc.b, tc.a * 0.6), 4.0)
+
 func _hex_corners(center: Vector2) -> PackedVector2Array:
 	var points = PackedVector2Array()
 	for i in range(6):
@@ -530,6 +546,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _clear_all() -> void:
 	_hex_coords.clear()
 	_hex_terrain.clear()
+	_hex_spawn_team.clear()
 	_visible_hexes.clear()
 	_highlight_hexes.clear()
 	_adjacent_highlight_hexes.clear()
