@@ -201,6 +201,15 @@ def process_deploy_action(
     return True
 
 
+def placeable_pieces(pieces: List[Dict], robots: List[Dict], map_data: Optional[Dict]) -> List[Dict]:
+    """Deploys never leave pieces on spawn hexes or off the map (an EMP near the
+    edge covers hexes past it)"""
+    reserved = spawn_hexes(robots)
+    return [o for o in pieces
+            if tuple(o["position"]) not in reserved
+            and (not map_data or is_in_map_bounds(map_data, o["position"]))]
+
+
 # ==================== Supply Drops ====================
 
 def supply_drop_team(crate: Dict, robots: List[Dict]) -> Optional[int]:
@@ -646,10 +655,7 @@ def process_turn_with_robots(
                 }
                 break
 
-        # Deploys never leave pieces on spawn hexes
-        reserved = spawn_hexes(robots)
-        round_hex_objects_created = [o for o in round_hex_objects_created
-                                     if tuple(o["position"]) not in reserved]
+        round_hex_objects_created = placeable_pieces(round_hex_objects_created, robots, map_data)
 
         # Apply created hex objects to the active list
         hex_objects.extend(round_hex_objects_created)

@@ -5,7 +5,7 @@ Unit tests for spawn hexes, the respawn penalty and supply drops (no Redis neede
 """
 from game_logic import (
     MAP_SIZES, POWER_CELL_MAX_ON_MAP, collect_pickups, collect_team_supply_drops,
-    drop_power_cells, generate_default_map, hex_distance, hex_neighbors, power_cell_zone,
+    drop_power_cells, generate_default_map, placeable_pieces, hex_distance, hex_neighbors, power_cell_zone,
     process_robot_action, robot_state_for_turn, send_to_spawn, validate_player_actions,
 )
 from models import PLAYER_ROLES
@@ -338,6 +338,15 @@ def test_engineer_moving_onto_power_cell_collects_it():
     assert (anim, status) == ("Move", "success") and len(objs) == 1  # the move itself takes nothing
     collect_pickups([eng], objs, [])
     assert eng["energy"] == 1 and objs == []
+
+
+def test_emp_pieces_off_the_map_are_dropped():
+    game_map = open_map(10, 10)
+    robot = make_robot("c", 0, "captain", (5, 5))
+    emp = [{"type": "emp", "position": h, "created_turn": 1}
+           for h in [[0, 0], [-1, 0], [0, -1], [10, 3], [3, 10], [9, 9], [5, 5]]]
+    kept = [o["position"] for o in placeable_pieces(emp, [robot], game_map)]
+    assert kept == [[0, 0], [9, 9]], kept  # off the map and the spawn hex are left out
 
 
 if __name__ == "__main__":

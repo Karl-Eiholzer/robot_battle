@@ -1115,9 +1115,12 @@ class FullGameTester:
                 self.log_success("EMP deploy action processed successfully")
                 hex_objects = results.get("updated_hex_objects", [])
                 emp_objects = [o for o in (hex_objects or []) if o.get("type") == "emp"]
-                # Deploys leave nothing on spawn hexes
+                # Deploys leave nothing on spawn hexes or off the map
                 reserved = {tuple(r["spawn_position"]) for r in robots}
-                expected_emp = [h for h in emp_hexes if tuple(h) not in reserved]
+                game_map = (self.get_initial_state(game_id, creator_key) or {}).get("map", {})
+                width, height = game_map.get("width", 0), game_map.get("height", 0)
+                expected_emp = [h for h in emp_hexes if tuple(h) not in reserved
+                                and 0 <= h[0] < width and 0 <= h[1] < height]
                 if len(emp_objects) == len(expected_emp):
                     self.log_success(f"EMP covered all {len(emp_objects)} hexes")
                 else:

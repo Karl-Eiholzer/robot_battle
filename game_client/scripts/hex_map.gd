@@ -376,6 +376,8 @@ func _draw() -> void:
 	for obj in _shown_objects.values():
 		var pos = obj.get("position", [0, 0])
 		var hex = Vector2i(int(pos[0]), int(pos[1]))
+		if not _hex_coords.has(hex):
+			continue  # Off the map (older games stored EMP pieces past the edge)
 		var pixel = HexMath.axial_to_pixel(hex, HEX_SIZE)
 		var type: String = obj.get("type", "")
 		var color: Color = HEX_OBJECT_COLORS.get(type, Color.MAGENTA)
