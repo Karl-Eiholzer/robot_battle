@@ -4,7 +4,8 @@ Unit tests for spawn hexes, the respawn penalty and supply drops (no Redis neede
     cd backend && python test_spawn_rules.py
 """
 from game_logic import (
-    MAP_SIZES, collect_team_supply_drops, generate_default_map, hex_distance, hex_neighbors,
+    MAP_SIZES, POWER_CELL_MAX_ON_MAP, collect_pickups, collect_team_supply_drops,
+    drop_power_cells, generate_default_map, hex_distance, hex_neighbors, power_cell_zone,
     process_robot_action, robot_state_for_turn, send_to_spawn, validate_player_actions,
 )
 from models import PLAYER_ROLES
@@ -267,6 +268,77 @@ def test_crate_cannot_target_spawn_hex():
               "deploy": {"type": "supply_drop", "target_hexes": [[3, 4]]}}
     errors = validate_player_actions("p0", [action], [eng, other], game_id=None)
     assert any("Supply Drop can't go" in e for e in errors), errors
+
+
+# ==================== Power cells ====================
+
+def cell(pos):
+    return {"type": "power_cell", "position": list(pos), "created_turn": 0, "created_by": None}
+
+
+def test_power_cells_drop_two_in_center_zone():
+    import random
+    for size in MAP_SIZES:
+        game_map = generate_default_map(0, 0, game_variables={"map_size": size, "team_size": 2})
+        zone = {tuple(h) for h in power_cell_zone(game_map["width"], game_map["height"])}
+        objs = []
+        cells = drop_power_cells(game_map, [], objs, 1, rng=random.Random(7))
+        assert len(cells) == 2 and objs == cells, (size, cells)
+        assert all(tuple(c["position"]) in zone for c in cells)
+        passable = {(h["q"], h["r"]) for h in game_map["hexes"] if h["passable"]}
+        assert all(tuple(c["position"]) in passable for c in cells)
+        assert cells[0]["position"] != cells[1]["position"]
+
+
+def test_power_cells_avoid_robots_and_objects_and_respect_cap():
+    import random
+    game_map = open_map(10, 10)
+    zone = power_cell_zone(10, 10)
+    # Fill all but two zone hexes with a robot or a firewall
+    robots = [make_robot(f"r{i}", 0, "scout", h) for i, h in enumerate(zone[:len(zone) // 2])]
+    objs = [{"type": "firewall", "position": h, "created_turn": 0} for h in zone[len(zone) // 2:-2]]
+    cells = drop_power_cells(game_map, robots, objs, 1, count=5, rng=random.Random(1))
+    assert sorted(c["position"] for c in cells) == sorted(zone[-2:])
+    # The map never holds more than the cap
+    objs = [cell([0, i]) for i in range(POWER_CELL_MAX_ON_MAP - 1)]
+    assert len(drop_power_cells(game_map, [], objs, 1)) == 1
+    assert drop_power_cells(game_map, [], objs, 1) == []
+
+
+def test_engineer_of_either_team_collects_power_cell():
+    for team in (0, 1):
+        eng = make_robot("g", team, "engineer", (1, 1))
+        eng["position"], eng["energy"] = [4, 4], 0
+        objs, destroyed = [cell([4, 4])], []
+        collect_pickups([eng], objs, destroyed)
+        assert eng["energy"] == 1 and objs == [] and destroyed[0]["type"] == "power_cell"
+
+
+def test_non_engineer_leaves_power_cell():
+    scout = make_robot("s", 0, "scout", (1, 1))
+    scout["position"], scout["energy"] = [4, 4], 0
+    objs = [cell([4, 4])]
+    collect_pickups([scout], objs, [])
+    assert scout["energy"] == 0 and len(objs) == 1
+
+
+def test_full_engineer_leaves_power_cell():
+    eng = make_robot("g", 0, "engineer", (1, 1))
+    eng["position"], eng["energy"] = [4, 4], 3
+    objs = [cell([4, 4])]
+    collect_pickups([eng], objs, [])
+    assert eng["energy"] == 3 and len(objs) == 1
+
+
+def test_engineer_moving_onto_power_cell_collects_it():
+    eng = make_robot("g", 1, "engineer", (1, 1), player="p1")
+    eng["position"], eng["energy"] = [4, 4], 0
+    objs = [cell([5, 4])]
+    anim, status = act(eng, move(eng, [5, 4]), [eng], hex_objects=objs)[1:]
+    assert (anim, status) == ("Move", "success") and len(objs) == 1  # the move itself takes nothing
+    collect_pickups([eng], objs, [])
+    assert eng["energy"] == 1 and objs == []
+
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

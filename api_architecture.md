@@ -203,12 +203,14 @@ Deploy ranges:
 
 ```json
 {
-  "type": "emp",         // emp, firewall, supply_drop, obstacle
+  "type": "emp",         // emp, firewall, supply_drop, power_cell, obstacle
   "position": [5, -2],
   "created_turn": 3,
-  "created_by": "player_xyz"  // null for map obstacles
+  "created_by": "player_xyz"  // null for map obstacles and power cells
 }
 ```
+
+`power_cell` objects drop near the map center (2 at spawn, 2 more at the end of each turn, at most 6 on the map). Any Engineer, from either team, sharing a hex with one gains 1 energy (unless already full) and the cell is removed.
 
 ### TurnReplay
 

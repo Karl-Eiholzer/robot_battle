@@ -127,11 +127,11 @@ class RoundAction(BaseModel):
 
 
 class HexObject(BaseModel):
-    """An object placed on the map (emp, firewall, supply_drop, obstacle)"""
-    type: str  # emp, firewall, supply_drop, obstacle
+    """An object placed on the map (emp, firewall, supply_drop, power_cell, obstacle)"""
+    type: str  # emp, firewall, supply_drop, power_cell, obstacle
     position: List[int]  # [q, r]
     created_turn: int
-    created_by: Optional[str] = None  # player_id, None for map obstacles
+    created_by: Optional[str] = None  # player_id, None for map obstacles and power cells
 
 
 # ==================== Replay Models ====================
