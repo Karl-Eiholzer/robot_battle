@@ -72,13 +72,15 @@ var _robot_sprites: Dictionary = {}
 # Currently selected robot id (for highlight)
 var _selected_robot_id: String = ""
 
-# Hex object indicators: position key String "q,r,type" -> Label/node
-var _hex_object_nodes: Dictionary = {}
+# Hex objects shown on the map: key String "q,r,type" -> object Dictionary.
+# Follows the replay round by round, then GameState.hex_objects once a turn's results apply.
+var _shown_objects: Dictionary = {}
 
 # ==================== Init ====================
 
 func _ready() -> void:
 	set_process_input(true)
+	GameState.hex_objects_updated.connect(_sync_hex_objects)
 
 # ==================== Map Population ====================
 
@@ -290,42 +292,24 @@ func _place_hex_objects() -> void:
 	for obj in GameState.hex_objects:
 		_add_hex_object_node(obj)
 
+# The turn's results are in: show exactly what the server says is on the map.
+func _sync_hex_objects() -> void:
+	_shown_objects.clear()
+	_place_hex_objects()
+	queue_redraw()
+
 func add_hex_object(obj: Dictionary) -> void:
 	_add_hex_object_node(obj)
 	queue_redraw()
 
 func remove_hex_object(pos_q: int, pos_r: int, type: String) -> void:
-	var key = "%d,%d,%s" % [pos_q, pos_r, type]
-	if key in _hex_object_nodes:
-		_hex_object_nodes[key].queue_free()
-		_hex_object_nodes.erase(key)
+	_shown_objects.erase("%d,%d,%s" % [pos_q, pos_r, type])
+	queue_redraw()
 
 func _add_hex_object_node(obj: Dictionary) -> void:
 	var pos = obj.get("position", [0, 0])
-	var type = obj.get("type", "")
-	var key = "%d,%d,%s" % [pos[0], pos[1], type]
-	if key in _hex_object_nodes:
-		return
-
-	var hex = Vector2i(int(pos[0]), int(pos[1]))
-	var pixel = HexMath.axial_to_pixel(hex, HEX_SIZE)
-
-	var label = Label.new()
-	label.text = _obj_label(type)
-	label.position = pixel + Vector2(-8, -8)
-	label.add_theme_color_override("font_color", HEX_OBJECT_COLORS.get(type, Color.WHITE))
-	label.add_theme_font_size_override("font_size", 12)
-	add_child(label)
-	_hex_object_nodes[key] = label
-
-func _obj_label(type: String) -> String:
-	match type:
-		"emp": return "⚡"
-		"firewall": return "🔥"
-		"supply_drop": return "📦"
-		"power_cell": return "🔋"
-		"obstacle": return "🪨"
-	return "?"
+	var key = "%d,%d,%s" % [int(pos[0]), int(pos[1]), obj.get("type", "")]
+	_shown_objects[key] = obj
 
 # ==================== Highlights ====================
 
@@ -389,15 +373,70 @@ func _draw() -> void:
 	for coord in _hex_coords.keys():
 		_draw_hex(coord)
 
-	for obj in GameState.hex_objects:
+	for obj in _shown_objects.values():
 		var pos = obj.get("position", [0, 0])
 		var hex = Vector2i(int(pos[0]), int(pos[1]))
 		var pixel = HexMath.axial_to_pixel(hex, HEX_SIZE)
-		var color = HEX_OBJECT_COLORS.get(obj.get("type", ""), Color.MAGENTA)
-		color.a = 0.35
-		draw_circle(pixel, HEX_SIZE * 0.4, color)
+		var type: String = obj.get("type", "")
+		var color: Color = HEX_OBJECT_COLORS.get(type, Color.MAGENTA)
+		draw_circle(pixel, HEX_SIZE * 0.4, Color(color, 0.35))
+		_draw_object_icon(type, pixel, color)
 
 	_draw_plan_paths()
+
+# Each hex object type's icon, drawn with shapes (the web build's font has no emoji).
+func _draw_object_icon(type: String, c: Vector2, color: Color) -> void:
+	var s = HEX_SIZE * 0.22
+	var ink = Color(0.08, 0.08, 0.1, 0.9)
+	match type:
+		"power_cell":
+			# Upright battery, two-thirds charged
+			var body = Rect2(c + Vector2(-0.55, -0.75) * s, Vector2(1.1, 1.75) * s)
+			draw_rect(Rect2(c + Vector2(-0.28, -1.0) * s, Vector2(0.56, 0.25) * s), color)
+			draw_rect(body, ink)
+			draw_rect(body, color, false, 2.0)
+			draw_rect(Rect2(c + Vector2(-0.35, -0.05) * s, Vector2(0.7, 0.85) * s), color)
+		"supply_drop":
+			# Crate with cross straps
+			var box = Rect2(c - Vector2(0.85, 0.85) * s, Vector2(1.7, 1.7) * s)
+			draw_rect(box, ink)
+			draw_rect(box, color, false, 2.0)
+			draw_line(box.position, box.end, color, 1.5)
+			draw_line(Vector2(box.position.x, box.end.y), Vector2(box.end.x, box.position.y), color, 1.5)
+		"emp":
+			# Lightning bolt
+			var bolt = PackedVector2Array([
+				Vector2(0.25, -1.1), Vector2(-0.6, 0.15), Vector2(-0.05, 0.15),
+				Vector2(-0.25, 1.1), Vector2(0.6, -0.15), Vector2(0.05, -0.15)])
+			for i in bolt.size():
+				bolt[i] = c + bolt[i] * s
+			draw_colored_polygon(bolt, color)
+			draw_polyline(_close_polygon(bolt), ink, 1.0, true)
+		"firewall":
+			# Brick wall
+			var wall = Rect2(c - Vector2(0.95, 0.75) * s, Vector2(1.9, 1.5) * s)
+			draw_rect(wall, color)
+			var row_h = wall.size.y / 4.0
+			for row in 4:
+				var y0 = wall.position.y + row * row_h
+				if row > 0:
+					draw_line(Vector2(wall.position.x, y0), Vector2(wall.end.x, y0), ink, 1.0)
+				# Staggered joints, like laid bricks
+				for joint in ([0.5] if row % 2 == 0 else [0.25, 0.75]):
+					var x = wall.position.x + wall.size.x * joint
+					draw_line(Vector2(x, y0), Vector2(x, y0 + row_h), ink, 1.0)
+			draw_rect(wall, ink, false, 1.0)
+		"obstacle":
+			# Rock
+			var rock = PackedVector2Array([
+				Vector2(-0.9, 0.6), Vector2(-0.6, -0.4), Vector2(-0.1, -0.85),
+				Vector2(0.6, -0.5), Vector2(0.9, 0.6)])
+			for i in rock.size():
+				rock[i] = c + rock[i] * s
+			draw_colored_polygon(rock, color)
+			draw_polyline(_close_polygon(rock), ink, 1.0, true)
+		_:
+			draw_arc(c, s * 0.7, 0, TAU, 16, color, 2.0)
 
 # Planned paths: unselected robots faded, selected robot on top.
 func _draw_plan_paths() -> void:
@@ -559,9 +598,7 @@ func _clear_all() -> void:
 		sprite.queue_free()
 	_robot_sprites.clear()
 
-	for node in _hex_object_nodes.values():
-		node.queue_free()
-	_hex_object_nodes.clear()
+	_shown_objects.clear()
 
 # ==================== Replay Animation ====================
 
