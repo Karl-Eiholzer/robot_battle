@@ -29,6 +29,8 @@ NODE_PATH=$W/node_modules SHOTS_DIR=$W/shots node $SK/driver.js > $W/driver.log 
 ```
 
 Wait for `driver ready on 9333` in the log. Stop it with `pkill -f play-test/driver.js`.
+If the log says `EADDRINUSE`, an old driver is still running: stop it with
+`kill $(lsof -t -iTCP:9333 -sTCP:LISTEN)` and start again.
 
 Ops (`p` = player page 0-3):
 
