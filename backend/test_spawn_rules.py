@@ -5,7 +5,7 @@ Unit tests for spawn hexes, the respawn penalty and supply drops (no Redis neede
 """
 from game_logic import (
     MAP_SIZES, POWER_CELL_MAX_ON_MAP, collect_pickups, collect_team_supply_drops,
-    drop_power_cells, generate_default_map, placeable_pieces, hex_distance, hex_neighbors, power_cell_zone,
+    drop_power_cells, generate_default_map, placeable_pieces, players_not_ready, hex_distance, hex_neighbors, power_cell_zone,
     process_robot_action, robot_state_for_turn, send_to_spawn, validate_player_actions,
 )
 from models import PLAYER_ROLES
@@ -347,6 +347,29 @@ def test_emp_pieces_off_the_map_are_dropped():
            for h in [[0, 0], [-1, 0], [0, -1], [10, 3], [3, 10], [9, 9], [5, 5]]]
     kept = [o["position"] for o in placeable_pieces(emp, [robot], game_map)]
     assert kept == [[0, 0], [9, 9]], kept  # off the map and the spawn hex are left out
+
+
+def _players(*specs):
+    return [{"player_id": pid, "player_name": name, "team": team} for pid, name, team in specs]
+
+
+def test_spawn_waits_for_every_player_to_choose_a_role():
+    players = _players(("a", "Ann", 0), ("b", "Bo", 0), ("c", "Cy", 1), ("d", "Di", 1))
+    # One role per team used to be enough to spawn, leaving the Huntsmen without robots
+    roles = {0: {"a": "captain"}, 1: {"c": "captain"}}
+    assert players_not_ready(2, players, roles) == [
+        "Team 0 is waiting for Bo to choose a role",
+        "Team 1 is waiting for Di to choose a role"]
+    roles = {0: {"a": "captain", "b": "huntsman"}, 1: {"c": "captain", "d": "huntsman"}}
+    assert players_not_ready(2, players, roles) == []
+
+
+def test_spawn_waits_for_every_seat_to_be_filled():
+    players = _players(("a", "Ann", 0), ("b", "Bo", 0), ("c", "Cy", 1))
+    roles = {0: {"a": "captain", "b": "huntsman"}, 1: {"c": "captain"}}
+    assert players_not_ready(2, players, roles) == ["Team 1 is waiting for 1 more player to join"]
+    assert players_not_ready(1, _players(("a", "Ann", 0)), {0: {"a": "commander"}}) == [
+        "Team 1 is waiting for 1 more player to join"]
 
 
 if __name__ == "__main__":

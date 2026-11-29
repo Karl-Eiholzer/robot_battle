@@ -687,6 +687,57 @@ class FullGameTester:
             return False
         return True
 
+    # ==================== Test: Spawn Waits For Every Role ====================
+
+    def test_spawn_waits_for_all_roles(self):
+        self.log_section("Auto-Spawn Once Every Player Has a Role (2v2)")
+
+        game = self.create_game(max_players=4, team_size=2, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id = game["game_id"]
+        players = [{"id": game["creator_player_id"], "key": game["api_key"], "team": 0}]
+        for code, team in [(game["team_0_invite_code"], 0), (game["team_1_invite_code"], 1),
+                           (game["team_1_invite_code"], 1)]:
+            p = self.join_game_by_code(code, f"P{len(players) + 1}")
+            if not p:
+                self.log_error("Player failed to join")
+                return False
+            players.append({"id": p["player_id"], "key": p["api_key"], "team": team})
+        captain0, huntsman0, captain1, huntsman1 = players
+
+        self.log_test("Spawn is refused while the Huntsmen haven't chosen a role")
+        first = self.assign_roles(game_id, 0, {captain0["id"]: "captain"}, captain0["key"])
+        self.assign_roles(game_id, 1, {captain1["id"]: "captain"}, captain1["key"])
+        if not first or first.get("game_started"):
+            self.log_error(f"Game must not start before every role is chosen: {first}")
+            return False
+        early = self.spawn_robots(game_id, captain0["key"])
+        if not early or early.get("status_code") != 409 or "choose a role" not in early.get("error", ""):
+            self.log_error(f"Expected 409 'choose a role', got {early}")
+            return False
+        self.log_success("Spawn refused: " + early["error"][:120])
+
+        self.log_test("The last player to choose a role starts the game for everyone")
+        self.assign_roles(game_id, 0, {huntsman0["id"]: "huntsman"}, huntsman0["key"])
+        last = self.assign_roles(game_id, 1, {huntsman1["id"]: "huntsman"}, huntsman1["key"])
+        if not last or not last.get("game_started"):
+            self.log_error(f"Last role assignment didn't start the game: {last}")
+            return False
+        for p in players:
+            state = self.get_initial_state(game_id, p["key"])
+            if not state or not state.get("player_robots"):
+                self.log_error(f"Player {p['id']} (team {p['team']}) has no robots")
+                return False
+        self.log_success("All 4 players have robots without anyone pressing Spawn")
+        again = self.spawn_robots(game_id, captain0["key"])
+        if not again or again.get("robots_created") != 20:  # 2 x (Captain 5 + Huntsman 5)
+            self.log_error(f"Spawn after auto-spawn should return the same 20 robots: {again}")
+            return False
+        self.log_success("A later Spawn call returns the same robots")
+        return True
+
     # ==================== Test: Power Cells ====================
 
     def test_power_cells(self):
@@ -918,10 +969,11 @@ class FullGameTester:
 
         # Assign roles: 3 roles per team for 3-person teams
         # Team 0: captain, huntsman, engineer
+        # Join order was team 0, 0, 1, 0, 1, 1
         team0_roles = {
             players[0]["id"]: "captain",
             players[1]["id"]: "huntsman",
-            players[2]["id"]: "engineer"
+            players[3]["id"]: "engineer"
         }
         result = self.assign_roles(game_id, 0, team0_roles, creator_key)
         if not result or result.get("error"):
@@ -931,11 +983,11 @@ class FullGameTester:
 
         # Team 1: captain, huntsman, engineer
         team1_roles = {
-            players[3]["id"]: "captain",
+            players[2]["id"]: "captain",
             players[4]["id"]: "huntsman",
             players[5]["id"]: "engineer"
         }
-        result = self.assign_roles(game_id, 1, team1_roles, players[3]["key"])
+        result = self.assign_roles(game_id, 1, team1_roles, players[2]["key"])
         if not result or result.get("error"):
             self.log_error(f"Team 1 3v3 role assignment failed: {result}")
             return False
@@ -1327,6 +1379,7 @@ class FullGameTester:
         results.append(("Spawn Hexes", self.test_spawn_hexes()))
         results.append(("Supply Drop on Teammate", self.test_supply_drop_on_teammate()))
         results.append(("Power Cells", self.test_power_cells()))
+        results.append(("Auto-Spawn After Last Role", self.test_spawn_waits_for_all_roles()))
         results.append(("Initiative in Turn Results", self.test_initiative_in_results()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))

@@ -271,6 +271,7 @@ class AssignRolesResponse(BaseModel):
     success: bool
     team: int
     roles_assigned: Dict[str, str]  # player_id -> role_name
+    game_started: bool = False  # True once every player has a role and robots are spawned
 
 
 class SpawnRobotsResponse(BaseModel):

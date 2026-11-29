@@ -465,7 +465,7 @@ MainMenu
 
 - Each player selects their own role from a dropdown (Captain/Huntsman for 2-player teams; Captain/Huntsman/Engineer for 3-player teams)
 - **Assign Roles** button: calls `assign_roles()` with `{player_id: chosen_role}` — partial assignments are valid; the backend accumulates them
-- **Spawn Robots** button: calls `spawn_robots()` — any player can trigger this once both teams have assigned all roles; fails with 409 if roles are incomplete
+- No Spawn button: when the last player assigns a role the server spawns all robots (`game_started: true` in that player's response, which loads the game at once); everyone else is moved on by the `initial_state` poll
 - Polls `get_initial_state()` every 4s; transitions to GameView when robots exist
 
 ### GameView
@@ -496,7 +496,7 @@ Two alternating phases per turn:
 1. `POST /game/create` → get `game_id`, `creator_player_id`, `api_key`
 2. Other players: `POST /game/{id}/join` → get `player_id`, `api_key`
 3. Each player: `POST /game/{id}/team/{team}/assign_roles` with `{player_id: role}`
-4. Any player: `POST /game/{id}/spawn_robots` (fails until both teams fully assigned)
+4. The last `assign_roles` call spawns the robots (`POST /game/{id}/spawn_robots` remains for scripts; 409 until every player has a role)
 5. Each player: `GET /game/{id}/initial_state` → populate GameState
 6. Each player: `POST /game/{id}/submit` with `{turn, actions: [RoundAction×6×N]}`
 7. Poll: `GET /game/{id}/results?turn={turn}` until `ready == true`
