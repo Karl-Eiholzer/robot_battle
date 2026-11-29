@@ -24,6 +24,7 @@ from auth import get_current_player, generate_api_key, generate_player_id, store
 from game_logic import (
     calculate_turn_results, check_win_condition, generate_default_map,
     spawn_robots_for_game, robot_state_for_turn, validate_role_assignment, validate_player_actions,
+    players_not_ready,
     filter_robots_by_sight, drop_power_cells
 )
 from config import Config
@@ -308,6 +309,10 @@ async def assign_roles(
 
     # Validate role assignments
     errors = validate_role_assignment(team_size, request.role_assignments, existing_roles)
+    for pid in request.role_assignments:
+        info = redis_client.get_player_info(game_id, pid)
+        if info is None or info["team"] != team:
+            errors.append(f"Player {pid} is not on team {team}")
     if errors:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -351,21 +356,6 @@ async def spawn_robots(
             detail="Player not in this game"
         )
 
-    # Check roles are assigned for both teams
-    team0_roles = redis_client.get_team_roles(game_id, 0)
-    team1_roles = redis_client.get_team_roles(game_id, 1)
-
-    if not team0_roles:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Team 0 has not assigned roles yet"
-        )
-    if not team1_roles:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Team 1 has not assigned roles yet"
-        )
-
     # Idempotent: if robots are already spawned return them without re-spawning.
     # (Game state can't be used for this: joining a full game already sets
     # "in_progress" before anyone spawns.)
@@ -375,6 +365,22 @@ async def spawn_robots(
             success=True,
             robots_created=len(existing_robots),
             robots=existing_robots
+        )
+
+    # Robots are only created for players with a role, so wait until every seat
+    # is filled and every player has chosen one
+    seats_per_team = (redis_client.get_game_meta(game_id) or {}).get("max_players", 4) // 2
+    players = []
+    for pid in redis_client.get_game_players(game_id):
+        info = redis_client.get_player_info(game_id, pid)
+        if info:
+            players.append({"player_id": pid, **info})
+    team_roles = {team: redis_client.get_team_roles(game_id, team) for team in (0, 1)}
+    problems = players_not_ready(seats_per_team, players, team_roles)
+    if problems:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Can't spawn yet: " + "; ".join(problems)
         )
 
     # Only one request may spawn; concurrent ones wait for its robots.

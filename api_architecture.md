@@ -388,7 +388,7 @@ Requires authentication. Assigns roles to players on a team. Can be called with 
 
 ### `POST /game/{game_id}/spawn_robots`
 
-Requires authentication. Creates all robot instances from role assignments and transitions game to active play. Fails with 409 if either team has not fully assigned roles.
+Requires authentication. Creates all robot instances from role assignments and transitions game to active play. Fails with 409 until every seat on both teams is filled and every player has chosen a role; the `detail` names who is still missing (e.g. `Can't spawn yet: Team 1 is waiting for Di to choose a role`). Robots are only created for players with a role, so spawning earlier would leave a late player without robots.
 
 Any player can call this once both teams are ready.
 

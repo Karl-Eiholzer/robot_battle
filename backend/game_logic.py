@@ -1045,6 +1045,31 @@ def spawn_robots_for_game(
     return all_robots
 
 
+def players_not_ready(seats_per_team: int, players: List[Dict],
+                      team_roles: Dict[int, Dict[str, str]]) -> List[str]:
+    """
+    Why robots can't spawn yet, as messages (empty = every seat is filled and
+    every player has a role). Robots are only ever created for players who have
+    a role, so spawning early would leave a late player without robots.
+
+    players: [{"player_id", "player_name", "team"}]
+    team_roles: {team: {player_id: role}}
+    """
+    problems = []
+    for team in (0, 1):
+        members = [p for p in players if p.get("team") == team]
+        if len(members) < seats_per_team:
+            missing = seats_per_team - len(members)
+            problems.append(f"Team {team} is waiting for {missing} more "
+                            f"player{'s' if missing > 1 else ''} to join")
+        roles = team_roles.get(team, {})
+        no_role = [p.get("player_name") or p["player_id"]
+                   for p in members if p["player_id"] not in roles]
+        if no_role:
+            problems.append(f"Team {team} is waiting for {', '.join(no_role)} to choose a role")
+    return problems
+
+
 def validate_role_assignment(
     team_size: int,
     role_assignments: Dict[str, str],

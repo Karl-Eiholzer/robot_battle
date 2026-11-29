@@ -141,7 +141,10 @@ func _on_status_received(_data: Dictionary) -> void:
 func _on_request_failed(endpoint: String, _status_code: int, body: String) -> void:
 	if endpoint.contains("spawn"):
 		spawn_btn.disabled = false
-		_show_error("Spawn failed: %s\n(Both teams must assign roles first)" % body)
+		# The server says who is still missing, e.g. "Team 1 is waiting for Bo to choose a role"
+		var parsed = JSON.parse_string(body)
+		var detail = parsed.get("detail", body) if parsed is Dictionary else body
+		_show_error("%s\nEvery player must choose a role first. Press Spawn again once they have." % detail)
 	elif endpoint.contains("assign"):
 		assign_btn.disabled = false
 		_show_error("Role assignment failed: %s" % body)
