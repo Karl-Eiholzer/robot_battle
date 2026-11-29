@@ -195,7 +195,7 @@ Once all players have joined:
    - 2v2 teams: Captain or Huntsman
    - 3v3 teams: Captain, Huntsman, or Engineer
 4. Backend validates that each team has exactly one of each required role
-5. Any player on a team can click "Spawn Robots" once both teams have assigned all roles
+5. The game starts by itself when the last player chooses a role: the server spawns every robot and all clients move to the map (there is no Spawn button)
 
 ### Initial State Download
 

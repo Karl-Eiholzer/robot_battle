@@ -1,8 +1,8 @@
 extends Control
 
 # Role assignment scene — shown to all players before game starts.
-# Each player assigns their own role via a dropdown.
-# The backend validates the complete set when spawn_robots is called.
+# Each player assigns their own role via a dropdown. When the last player
+# chooses, the server spawns everyone's robots and every client moves on.
 
 const ROLES_1: Array = ["commander"]
 const ROLES_2: Array = ["captain", "huntsman"]
@@ -14,6 +14,8 @@ const ROLE_DESCRIPTIONS: Dictionary = {
 	"huntsman": "Huntsman: 4 Scouts + 1 Engineer",
 	"engineer": "Engineer: 5 Engineers",
 }
+
+const WAITING_TEXT: String = "Waiting for every player to choose a role. The game starts automatically when the last player does."
 
 # ==================== Node References ====================
 
@@ -41,11 +43,11 @@ func _ready() -> void:
 	team_label.text = "Team %d — Assign Your Role" % _my_team
 
 	assign_btn.pressed.connect(_on_assign_pressed)
-	spawn_btn.pressed.connect(_on_spawn_pressed)
+	# The server spawns the robots itself once every player has a role
+	spawn_btn.visible = false
 	poll_timer.timeout.connect(_on_poll_timer)
 
 	APIClient.roles_assigned.connect(_on_roles_assigned)
-	APIClient.robots_spawned.connect(_on_robots_spawned)
 	APIClient.initial_state_received.connect(_on_initial_state)
 	APIClient.game_status_received.connect(_on_status_received)
 	APIClient.request_failed.connect(_on_request_failed)
@@ -108,28 +110,23 @@ func _on_assign_pressed() -> void:
 	_show_status("Assigning role '%s'..." % chosen_role)
 	APIClient.assign_roles(GameState.game_id, _my_team, assignments)
 
-func _on_spawn_pressed() -> void:
-	spawn_btn.disabled = true
-	_show_status("Spawning robots...")
-	APIClient.spawn_robots(GameState.game_id)
-
 # ==================== API Response Handlers ====================
 
-func _on_roles_assigned(_data: Dictionary) -> void:
-	_show_status("Role assigned! Waiting for all players and both teams to assign roles, then any player can spawn robots.")
-	spawn_btn.disabled = false
-
-func _on_robots_spawned(_data: Dictionary) -> void:
-	_show_status("Robots spawned! Loading game state...")
-	APIClient.get_initial_state(GameState.game_id)
+func _on_roles_assigned(data: Dictionary) -> void:
+	if data.get("game_started", false):
+		# This was the last role: the robots exist, load the game now
+		_show_status("Everyone has a role! Starting the game...")
+		APIClient.get_initial_state(GameState.game_id)
+	else:
+		_show_status(WAITING_TEXT)
 
 func _on_initial_state(data: Dictionary) -> void:
 	# Initial state only returned if robots exist
 	var player_robots = data.get("player_robots", [])
 	if player_robots.is_empty():
-		# Don't overwrite a spawn error message — just keep polling silently
+		# Don't overwrite an error message — just keep polling silently
 		if error_label.text == "":
-			status_label.text = "Waiting for robots to spawn..."
+			status_label.text = WAITING_TEXT
 		return
 	GameState.initialize_from_initial_state(data)
 	poll_timer.stop()
@@ -139,19 +136,13 @@ func _on_status_received(_data: Dictionary) -> void:
 	pass  # Just used for future status polling if needed
 
 func _on_request_failed(endpoint: String, _status_code: int, body: String) -> void:
-	if endpoint.contains("spawn"):
-		spawn_btn.disabled = false
-		# The server says who is still missing, e.g. "Team 1 is waiting for Bo to choose a role"
-		var parsed = JSON.parse_string(body)
-		var detail = parsed.get("detail", body) if parsed is Dictionary else body
-		_show_error("%s\nEvery player must choose a role first. Press Spawn again once they have." % detail)
-	elif endpoint.contains("assign"):
+	if endpoint.contains("assign"):
 		assign_btn.disabled = false
 		_show_error("Role assignment failed: %s" % body)
 	elif endpoint.contains("initial_state"):
-		# Poll silently — don't clear a spawn error message
+		# Poll silently — don't clear an error message
 		if error_label.text == "":
-			status_label.text = "Waiting for robots to be spawned..."
+			status_label.text = WAITING_TEXT
 	else:
 		_show_error("Error: %s" % body)
 

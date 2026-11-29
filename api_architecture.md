@@ -15,7 +15,7 @@ Turn-based multiplayer robot battle API hosted on Railway with Redis state manag
 
 1. Players create or join a game → receive `api_key` for all subsequent requests
 2. Each team assigns roles (captain/huntsman/engineer) via the API
-3. Any player calls `spawn_robots` once both teams have complete role assignments
+3. When the last player chooses a role, `assign_roles` spawns every player's robots (`game_started: true`); `spawn_robots` still works and returns the same robots
 4. Each player calls `initial_state` to receive their starting view of the game
 5. Each turn: all players simultaneously submit a 6-round action plan
 6. When the last player submits, the server auto-triggers turn processing (background task)
@@ -359,7 +359,7 @@ Requires authentication.
 
 ### `POST /game/{game_id}/team/{team}/assign_roles`
 
-Requires authentication. Assigns roles to players on a team. Can be called with partial assignments; each call accumulates. The backend validates that no role is assigned twice on the same team.
+Requires authentication. Assigns roles to players on a team. Can be called with partial assignments; each call accumulates. The backend validates that no role is assigned twice on the same team and that each player is on that team. When this call gives the last player a role (every seat filled, every player has one), the server spawns all robots and starts turn 1, and the response has `game_started: true`.
 
 `team` path parameter: 0 or 1.
 
@@ -380,7 +380,8 @@ Requires authentication. Assigns roles to players on a team. Can be called with 
 {
   "success": true,
   "team": 0,
-  "roles_assigned": {"player_abc": "captain"}
+  "roles_assigned": {"player_abc": "captain"},
+  "game_started": false
 }
 ```
 

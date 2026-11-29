@@ -4,6 +4,7 @@ import uuid
 import random
 import time
 from datetime import datetime
+from typing import Any, Dict, List
 import asyncio
 
 from models import (
@@ -323,52 +324,27 @@ async def assign_roles(
     for pid, role_name in request.role_assignments.items():
         redis_client.assign_role(game_id, team, pid, role_name)
 
+    # The last player to choose a role starts the game: spawn everyone's robots now
+    game_started = bool(redis_client.get_robots(game_id))
+    if not game_started and not spawn_blockers(game_id):
+        try:
+            await spawn_game_robots(game_id)
+            game_started = True
+        except HTTPException:
+            pass  # Another request is spawning; clients pick the robots up when polling
+
     return AssignRolesResponse(
         success=True,
         team=team,
-        roles_assigned=request.role_assignments
+        roles_assigned=request.role_assignments,
+        game_started=game_started
     )
 
 
 # ==================== Spawn Robots ====================
 
-@app.post("/game/{game_id}/spawn_robots", response_model=SpawnRobotsResponse)
-async def spawn_robots(
-    game_id: str,
-    player_id: str = Depends(get_current_player)
-):
-    """
-    Spawn robots for all players based on role assignments
-
-    - Requires both teams to have roles assigned
-    - Creates Robot instances at spawn positions
-    - Transitions game to in_progress state
-    """
-    if not redis_client.game_exists(game_id):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Game not found"
-        )
-
-    if not redis_client.is_player_in_game(game_id, player_id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Player not in this game"
-        )
-
-    # Idempotent: if robots are already spawned return them without re-spawning.
-    # (Game state can't be used for this: joining a full game already sets
-    # "in_progress" before anyone spawns.)
-    existing_robots = redis_client.get_robots(game_id)
-    if existing_robots:
-        return SpawnRobotsResponse(
-            success=True,
-            robots_created=len(existing_robots),
-            robots=existing_robots
-        )
-
-    # Robots are only created for players with a role, so wait until every seat
-    # is filled and every player has chosen one
+def spawn_blockers(game_id: str) -> List[str]:
+    """Why robots can't spawn yet (empty = every seat filled, every player has a role)"""
     seats_per_team = (redis_client.get_game_meta(game_id) or {}).get("max_players", 4) // 2
     players = []
     for pid in redis_client.get_game_players(game_id):
@@ -376,7 +352,25 @@ async def spawn_robots(
         if info:
             players.append({"player_id": pid, **info})
     team_roles = {team: redis_client.get_team_roles(game_id, team) for team in (0, 1)}
-    problems = players_not_ready(seats_per_team, players, team_roles)
+    return players_not_ready(seats_per_team, players, team_roles)
+
+
+async def spawn_game_robots(game_id: str) -> List[Dict[str, Any]]:
+    """
+    Create every player's robots once all roles are chosen, and start turn 1.
+    Returns the robots; safe to call again (returns the existing robots).
+    Raises 409 while players are still missing or choosing.
+    """
+    # Idempotent: if robots are already spawned return them without re-spawning.
+    # (Game state can't be used for this: joining a full game already sets
+    # "in_progress" before anyone spawns.)
+    existing_robots = redis_client.get_robots(game_id)
+    if existing_robots:
+        return existing_robots
+
+    # Robots are only created for players with a role, so wait until every seat
+    # is filled and every player has chosen one
+    problems = spawn_blockers(game_id)
     if problems:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -389,11 +383,7 @@ async def spawn_robots(
             await asyncio.sleep(0.25)
             existing_robots = redis_client.get_robots(game_id)
             if existing_robots:
-                return SpawnRobotsResponse(
-                    success=True,
-                    robots_created=len(existing_robots),
-                    robots=existing_robots
-                )
+                return existing_robots
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Robot spawn already in progress - try again"
@@ -432,6 +422,35 @@ async def spawn_robots(
     finally:
         redis_client.release_spawn_lock(game_id)
 
+    return robots
+
+
+
+@app.post("/game/{game_id}/spawn_robots", response_model=SpawnRobotsResponse)
+async def spawn_robots(
+    game_id: str,
+    player_id: str = Depends(get_current_player)
+):
+    """
+    Spawn robots for all players based on role assignments
+
+    - Requires both teams to have roles assigned
+    - Creates Robot instances at spawn positions
+    - Transitions game to in_progress state
+    """
+    if not redis_client.game_exists(game_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Game not found"
+        )
+
+    if not redis_client.is_player_in_game(game_id, player_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Player not in this game"
+        )
+
+    robots = await spawn_game_robots(game_id)
     return SpawnRobotsResponse(
         success=True,
         robots_created=len(robots),
