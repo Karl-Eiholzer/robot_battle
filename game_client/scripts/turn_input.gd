@@ -233,6 +233,10 @@ func is_hex_passable(hex: Vector2i) -> bool:
 			_passable_cache[coord] = hex_data.get("passable", true)
 	return _passable_cache.get(hex, false)  # Off the map = obstructed (matches backend is_hex_obstructed)
 
+func is_hex_on_map(hex: Vector2i) -> bool:
+	is_hex_passable(hex)  # fills the cache, which has every map hex
+	return _passable_cache.has(hex)
+
 # Firewalls on the board as of turn start (deployed this turn ones aren't known yet).
 func is_firewall_hex(hex: Vector2i) -> bool:
 	for obj in GameState.hex_objects:
@@ -612,9 +616,13 @@ func get_valid_deploy_targets(robot_id: String, from_hex: Vector2i) -> Array:
 	match get_deploy_type(robot_id):
 		"emp":
 			for radius in [4, 5, 6]:
-				result.append_array(HexMath.hex_ring(from_hex, radius))
+				for h in HexMath.hex_ring(from_hex, radius):
+					if is_hex_on_map(h):
+						result.append(h)
 		"firewall":
-			result.append_array(HexMath.hex_ring(from_hex, 4))
+			for h in HexMath.hex_ring(from_hex, 4):
+				if is_hex_on_map(h):
+					result.append(h)
 		"supply_drop":
 			# Not on water, forest or spawn hexes (the crate would be lost)
 			for h in HexMath.axial_neighbors(from_hex):

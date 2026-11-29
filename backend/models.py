@@ -263,6 +263,7 @@ class TurnResultsResponse(BaseModel):
     updated_robots: Optional[List[Dict[str, Any]]] = None
     updated_hex_objects: Optional[List[Dict[str, Any]]] = None
     winner: Optional[int] = None  # winning team
+    team_with_initiative: Optional[int] = None  # initiative for next_turn
 
 
 class AssignRolesResponse(BaseModel):

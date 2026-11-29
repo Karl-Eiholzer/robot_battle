@@ -317,7 +317,7 @@ func _handle_deploy_key(event: InputEventKey) -> bool:
 	var from_hex = TurnInput.get_projected_hex(robot_id, TurnInput.deploy_round - 1)
 	var targets = TurnInput.get_valid_deploy_targets(robot_id, from_hex)
 	if key in MOVE_KEYS:
-		_set_deploy_focus(_deploy_focus + HexMath.AXIAL_DIRECTIONS[MOVE_KEYS[key]])
+		_set_deploy_focus(_step_deploy_focus(targets, HexMath.AXIAL_DIRECTIONS[MOVE_KEYS[key]]))
 	elif key == KEY_TAB:
 		var idx = targets.find(_deploy_focus)
 		idx = posmod(idx + (-1 if event.shift_pressed else 1), targets.size())
@@ -327,6 +327,25 @@ func _handle_deploy_key(event: InputEventKey) -> bool:
 	else:
 		return false
 	return true
+
+# The valid target closest to one step from the outline in that direction, so
+# the outline never leaves the purple hexes (targets are rings, so a plain step
+# often would).
+func _step_deploy_focus(targets: Array, direction: Vector2i) -> Vector2i:
+	var aim = _deploy_focus + direction
+	var best = _deploy_focus
+	var best_score = INF
+	for t in targets:
+		if t == _deploy_focus:
+			continue
+		var score = HexMath.axial_distance(t, aim) * 100 + HexMath.axial_distance(t, _deploy_focus)
+		if score < best_score:
+			best_score = score
+			best = t
+	# Stay put rather than jump backwards when nothing lies that way
+	if HexMath.axial_distance(best, aim) > HexMath.axial_distance(_deploy_focus, aim):
+		return _deploy_focus
+	return best
 
 func _set_deploy_focus(hex: Vector2i) -> void:
 	_deploy_focus = hex
