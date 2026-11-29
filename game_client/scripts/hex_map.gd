@@ -31,6 +31,9 @@ const HEX_OBJECT_COLORS: Dictionary = {
 	"power_cell":  Color(1.0, 0.85, 0.1),  # Yellow
 	"obstacle":    Color(0.4, 0.35, 0.3),  # Brown
 }
+# Hazard pieces drawn faded and underneath, so pickups on their hex stay visible
+const SEE_THROUGH_OBJECTS: Dictionary = {"emp": true, "firewall": true}
+const SEE_THROUGH_ALPHA: float = 0.55
 
 # ==================== State ====================
 
@@ -373,23 +376,30 @@ func _draw() -> void:
 	for coord in _hex_coords.keys():
 		_draw_hex(coord)
 
-	for obj in _shown_objects.values():
-		var pos = obj.get("position", [0, 0])
-		var hex = Vector2i(int(pos[0]), int(pos[1]))
-		if not _hex_coords.has(hex):
-			continue  # Off the map (older games stored EMP pieces past the edge)
-		var pixel = HexMath.axial_to_pixel(hex, HEX_SIZE)
-		var type: String = obj.get("type", "")
-		var color: Color = HEX_OBJECT_COLORS.get(type, Color.MAGENTA)
-		draw_circle(pixel, HEX_SIZE * 0.4, Color(color, 0.35))
-		_draw_object_icon(type, pixel, color)
+	# EMP and firewall pieces first and see-through, so a crate or power cell
+	# on the same hex is drawn on top and the pieces show through each other
+	for see_through in [true, false]:
+		for obj in _shown_objects.values():
+			var type: String = obj.get("type", "")
+			if SEE_THROUGH_OBJECTS.has(type) != see_through:
+				continue
+			var pos = obj.get("position", [0, 0])
+			var hex = Vector2i(int(pos[0]), int(pos[1]))
+			if not _hex_coords.has(hex):
+				continue  # Off the map (older games stored EMP pieces past the edge)
+			var pixel = HexMath.axial_to_pixel(hex, HEX_SIZE)
+			var color: Color = HEX_OBJECT_COLORS.get(type, Color.MAGENTA)
+			var alpha: float = SEE_THROUGH_ALPHA if see_through else 1.0
+			draw_circle(pixel, HEX_SIZE * 0.4, Color(color, 0.35 * alpha))
+			_draw_object_icon(type, pixel, color, alpha)
 
 	_draw_plan_paths()
 
 # Each hex object type's icon, drawn with shapes (the web build's font has no emoji).
-func _draw_object_icon(type: String, c: Vector2, color: Color) -> void:
+func _draw_object_icon(type: String, c: Vector2, color: Color, alpha: float = 1.0) -> void:
 	var s = HEX_SIZE * 0.22
-	var ink = Color(0.08, 0.08, 0.1, 0.9)
+	color.a *= alpha
+	var ink = Color(0.08, 0.08, 0.1, 0.9 * alpha)
 	match type:
 		"power_cell":
 			# Upright battery, two-thirds charged
