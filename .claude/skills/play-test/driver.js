@@ -19,7 +19,15 @@ const logs = Array.from({ length: N }, () => []);
     headless: true,
     // Godot's web export needs WebGL; headless Chromium only has it through SwiftShader
     args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+    // Playwright's own SIGTERM/SIGINT handlers only close the browser, which leaves
+    // this process (and its HTTP server) running with dead pages. Exit here instead.
+    handleSIGTERM: false,
+    handleSIGINT: false,
+    handleSIGHUP: false,
   });
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+    process.on(sig, () => browser.close().catch(() => {}).finally(() => process.exit(0)));
+  }
   for (let i = 0; i < N; i++) {
     // Separate contexts, so each player has its own storage and API key
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
