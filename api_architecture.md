@@ -548,12 +548,14 @@ Polling also enforces the turn deadline (see Turn Processing), as does `GET /gam
   },
   "updated_robots": [...],
   "updated_hex_objects": [...],
-  "winner": null
+  "winner": null,
+  "team_with_initiative": 1
 }
 ```
 
 `updated_robots` — same fog-of-war split as `initial_state`: full data for own robots, partial for visible enemies.
 `winner` — `null` or the winning team number (0 or 1).
+`team_with_initiative` — the team with initiative in `next_turn` (it flips every turn). `next_turn` and this field are saved with the results, so a poll that arrives just as the turn finishes still gets the new values.
 When a team forfeits, `replay.forfeit` is the forfeiting team and `events` includes a `forfeit` event.
 
 ---

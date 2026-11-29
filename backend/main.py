@@ -647,17 +647,23 @@ async def get_turn_results(
 
         winner = results.get("winner")
 
+        # Results are stored a moment before the turn counter and initiative
+        # advance, so take both from the results rather than the live meta
+        next_turn = results.get("next_turn", game_meta["current_turn"])
+        initiative = results.get("next_initiative_team", game_meta.get("initiative_team", 0))
+
         return TurnResultsResponse(
             ready=True,
             turn=turn,
             state=game_meta["state"],
             updates=results.get("updates", []),
             events=results.get("events", []),
-            next_turn=game_meta["current_turn"],
+            next_turn=next_turn,
             replay=replay,
             updated_robots=updated_robots,
             updated_hex_objects=hex_objects,
-            winner=winner
+            winner=winner,
+            team_with_initiative=initiative
         )
     else:
         # Results not ready yet
@@ -801,6 +807,16 @@ async def process_turn(game_id: str, turn: int):
                 for robot in robots:
                     robot["state"] = robot_state_for_turn(robot, turn + 1)
                 redis_client.store_robots(game_id, robots)
+
+        # Record what the next turn looks like, for clients that poll before
+        # the meta below is updated
+        current_initiative = redis_client.get_game_meta(game_id).get("initiative_team", 0)
+        if winner is None:
+            results["next_turn"] = turn + 1
+            results["next_initiative_team"] = 1 - current_initiative
+        else:
+            results["next_turn"] = turn
+            results["next_initiative_team"] = current_initiative
 
         # Store results
         redis_client.store_turn_results(game_id, turn, results)

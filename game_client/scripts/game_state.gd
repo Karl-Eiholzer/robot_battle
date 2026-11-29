@@ -138,6 +138,9 @@ func apply_turn_results(data: Dictionary) -> void:
 	var winner = data.get("winner", null)
 
 	current_turn = next_turn
+	var initiative = data.get("team_with_initiative", null)
+	if initiative != null:
+		initiative_team = int(initiative)
 
 	# Rebuild robot lists from updated data
 	player_robots.clear()

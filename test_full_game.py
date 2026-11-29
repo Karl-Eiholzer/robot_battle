@@ -687,6 +687,48 @@ class FullGameTester:
             return False
         return True
 
+    # ==================== Test: Initiative in Turn Results ====================
+
+    def test_initiative_in_results(self):
+        """Turn results carry the next turn's initiative, which flips every turn"""
+        self.log_section("Initiative in Turn Results Test")
+
+        game = self.create_game(max_players=2, team_size=1, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id, key = game["game_id"], game["api_key"]
+        opponent = self.join_game_by_code(game["team_1_invite_code"], "Opponent")
+        if not opponent:
+            self.log_error("Opponent failed to join")
+            return False
+        self.assign_roles(game_id, 0, {game["creator_player_id"]: "commander"}, key)
+        self.assign_roles(game_id, 1, {opponent["player_id"]: "commander"}, opponent["api_key"])
+        self.spawn_robots(game_id, key)
+        state = self.get_initial_state(game_id, key)
+        if not state:
+            self.log_error("No initial state")
+            return False
+
+        expected = state["team_with_initiative"]
+        for turn in range(2):
+            expected = 1 - expected
+            self.log_test(f"Turn {turn} results report team {expected} has the next initiative")
+            self.submit_moves(game_id, turn, [], key)
+            self.submit_moves(game_id, turn, [], opponent["api_key"])
+            results = self.poll_results(game_id, turn, key, timeout=20)
+            if not results:
+                self.log_error("No results")
+                return False
+            got = results.get("team_with_initiative")
+            if got == expected and results.get("next_turn") == turn + 1:
+                self.log_success(f"Initiative {got}, next turn {results['next_turn']}")
+            else:
+                self.log_error(f"Expected initiative {expected} and next turn {turn + 1}, "
+                               f"got {got} and {results.get('next_turn')}")
+                return False
+        return True
+
     # ==================== Test: Turn Deadline and Forfeit ====================
 
     def test_turn_deadline_forfeit(self):
@@ -1225,6 +1267,7 @@ class FullGameTester:
         results.append(("1v1 Game Flow", self.test_1v1_game_flow()))
         results.append(("Spawn Hexes", self.test_spawn_hexes()))
         results.append(("Supply Drop on Teammate", self.test_supply_drop_on_teammate()))
+        results.append(("Initiative in Turn Results", self.test_initiative_in_results()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))
         results.append(("Captain Capture Win", self.test_captain_capture_win()))
