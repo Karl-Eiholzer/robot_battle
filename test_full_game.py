@@ -687,6 +687,62 @@ class FullGameTester:
             return False
         return True
 
+    # ==================== Test: Power Cells ====================
+
+    def test_power_cells(self):
+        self.log_section("Power Cells Test")
+
+        game = self.create_game(max_players=2, team_size=1, map_size="small")
+        if not game:
+            self.log_error("Failed to create game")
+            return False
+        game_id, key = game["game_id"], game["api_key"]
+        opponent = self.join_game_by_code(game["team_1_invite_code"], "Opponent")
+        if not opponent:
+            self.log_error("Opponent failed to join")
+            return False
+        self.assign_roles(game_id, 0, {game["creator_player_id"]: "commander"}, key)
+        self.assign_roles(game_id, 1, {opponent["player_id"]: "commander"}, opponent["api_key"])
+        self.spawn_robots(game_id, key)
+        state = self.get_initial_state(game_id, key)
+        if not state:
+            self.log_error("No initial state")
+            return False
+
+        def dist(a, b):
+            return (abs(a[0] - b[0]) + abs(a[0] + a[1] - b[0] - b[1]) + abs(a[1] - b[1])) // 2
+
+        width, height = state["map"]["width"], state["map"]["height"]
+        center = [(width - 1) // 2, (height - 1) // 2]
+        radius = max(2, min(width, height) // 5)
+
+        def cells_ok(objs, expected):
+            cells = [o for o in objs or [] if o["type"] == "power_cell"]
+            spots = {tuple(c["position"]) for c in cells}
+            return (len(cells) == expected and len(spots) == expected
+                    and all(dist(c["position"], center) <= radius for c in cells)), cells
+
+        self.log_test("Two power cells wait near the center at the start")
+        ok, cells = cells_ok(state.get("hex_objects"), 2)
+        if not ok:
+            self.log_error(f"Expected 2 cells within {radius} of {center}: {cells}")
+            return False
+        self.log_success(f"Cells at {[c['position'] for c in cells]}")
+
+        self.log_test("Two more drop at the end of the turn")
+        self.submit_moves(game_id, 0, [], key)
+        self.submit_moves(game_id, 0, [], opponent["api_key"])
+        results = self.poll_results(game_id, 0, key, timeout=20)
+        if not results:
+            self.log_error("No results")
+            return False
+        ok, cells = cells_ok(results.get("updated_hex_objects"), 4)
+        if not ok:
+            self.log_error(f"Expected 4 cells after turn 0: {cells}")
+            return False
+        self.log_success(f"Cells at {[c['position'] for c in cells]}")
+        return True
+
     # ==================== Test: Initiative in Turn Results ====================
 
     def test_initiative_in_results(self):
@@ -1267,6 +1323,7 @@ class FullGameTester:
         results.append(("1v1 Game Flow", self.test_1v1_game_flow()))
         results.append(("Spawn Hexes", self.test_spawn_hexes()))
         results.append(("Supply Drop on Teammate", self.test_supply_drop_on_teammate()))
+        results.append(("Power Cells", self.test_power_cells()))
         results.append(("Initiative in Turn Results", self.test_initiative_in_results()))
         results.append(("Turn Deadline and Forfeit", self.test_turn_deadline_forfeit()))
         results.append(("3v3 Game Flow", self.test_3v3_game_flow()))

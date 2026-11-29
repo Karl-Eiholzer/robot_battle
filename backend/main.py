@@ -24,7 +24,7 @@ from auth import get_current_player, generate_api_key, generate_player_id, store
 from game_logic import (
     calculate_turn_results, check_win_condition, generate_default_map,
     spawn_robots_for_game, robot_state_for_turn, validate_role_assignment, validate_player_actions,
-    filter_robots_by_sight
+    filter_robots_by_sight, drop_power_cells
 )
 from config import Config
 
@@ -416,8 +416,10 @@ async def spawn_robots(
         # Store robots
         redis_client.store_robots(game_id, robots)
 
-        # Initialize hex objects (empty at start)
-        redis_client.store_hex_objects(game_id, [])
+        # The first power cells for Engineers are already waiting near the center
+        hex_objects = []
+        drop_power_cells(map_data, robots, hex_objects, current_turn=0)
+        redis_client.store_hex_objects(game_id, hex_objects)
 
         redis_client.update_game_state(game_id, "in_progress")
         redis_client.mark_turn_started(game_id)

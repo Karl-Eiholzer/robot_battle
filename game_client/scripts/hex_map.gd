@@ -28,6 +28,7 @@ const HEX_OBJECT_COLORS: Dictionary = {
 	"emp":         Color(0.6, 0.1, 0.8),   # Purple
 	"firewall":    Color(0.9, 0.5, 0.1),   # Orange
 	"supply_drop": Color(0.1, 0.8, 0.2),   # Green
+	"power_cell":  Color(1.0, 0.85, 0.1),  # Yellow
 	"obstacle":    Color(0.4, 0.35, 0.3),  # Brown
 }
 
@@ -322,6 +323,7 @@ func _obj_label(type: String) -> String:
 		"emp": return "⚡"
 		"firewall": return "🔥"
 		"supply_drop": return "📦"
+		"power_cell": return "🔋"
 		"obstacle": return "🪨"
 	return "?"
 

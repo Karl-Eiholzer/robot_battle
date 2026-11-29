@@ -153,6 +153,13 @@ Deploy action is "EMP":
  - assign "Supply Drop" object to the hex identified by the submitted JSON (it records the dropping team). The hex must be passable and not a spawn hex
  - Team pickup rule: after every robot's action, and after each round's new objects are placed, any "Supply Drop" on the same hex as a robot of the dropping team (any state) gives that robot one energy and is deleted. A robot at maximum energy doesn't collect it; the crate stays
 
+### Power Cells (Engineer recharge)
+ - Engineers recharge from "Power Cell" objects (`power_cell`, `created_by: null`) that drop near the center of the map
+ - Drop zone: every hex within `max(2, min(width, height) // 5)` of the center hex `[(width-1)//2, (height-1)//2]` (the point the spawns mirror through, so it's fair to both teams)
+ - Two cells drop when the robots spawn, and two more at the end of every turn that doesn't end the game (they show up in that turn's `hex_objects_created`). At most 6 cells are on the map at once
+ - A cell drops only on a random passable hex in the zone with no robot, spawn hex, firewall, supply drop or other cell on it (EMP fields are allowed)
+ - Pickup rule: checked at the same moments as the team pickup rule. An Engineer of **either team** (any state) on a cell's hex gains one energy and the cell is deleted. An Engineer at maximum energy leaves it. Other robot types never collect cells; standing on one leaves it in place
+
 ### Creation of replay file for each players
 As the actions are processed for each round for each turn, a replay file should be built so that the players can see the turn replayed after it downloads.
 Animations may be of the following types for each round: "Stunned", "Waiting", "Move", "Bump", "Power Move", or "Puzzled".

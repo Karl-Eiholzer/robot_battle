@@ -231,6 +231,77 @@ def collect_team_supply_drops(robots: List[Dict], hex_objects: List[Dict],
         hex_objects[:] = [o for o in hex_objects if o is not crate]
 
 
+# ==================== Power Cells ====================
+#
+# Engineers recharge from power cells that drop near the middle of the map at the
+# end of every turn. Only an Engineer (from either team) can pick one up; other
+# robots can stand on a cell, which leaves it there (and keeps enemy Engineers off it).
+
+POWER_CELLS_PER_TURN = 2
+POWER_CELL_MAX_ON_MAP = 6
+POWER_CELL_ENERGY = 1
+
+
+def power_cell_zone(width: int, height: int) -> List[List[int]]:
+    """Hexes a power cell may drop on: within a radius of the map's center point.
+    The center is the point the two teams' spawns mirror through, so the zone is fair."""
+    center = [(width - 1) // 2, (height - 1) // 2]
+    radius = max(2, min(width, height) // 5)
+    return [h for h in hexes_within_radius(center, radius)
+            if 0 <= h[0] < width and 0 <= h[1] < height]
+
+
+def drop_power_cells(map_data: Dict, robots: List[Dict], hex_objects: List[Dict],
+                     current_turn: int, count: int = POWER_CELLS_PER_TURN,
+                     rng: random.Random = None) -> List[Dict]:
+    """
+    Drop up to `count` power cells on random open hexes in the center zone, without
+    going over POWER_CELL_MAX_ON_MAP. A cell never lands on water, forest, a spawn
+    hex, a robot, a firewall, a crate or another cell. Adds the cells to hex_objects
+    and returns them.
+    """
+    rng = rng or random
+    on_map = sum(1 for o in hex_objects if o["type"] == "power_cell")
+    count = min(count, POWER_CELL_MAX_ON_MAP - on_map)
+    if count <= 0 or not map_data:
+        return []
+    taken = {tuple(r["position"]) for r in robots} | spawn_hexes(robots)
+    # EMP fields are temporary and cover a lot of the center, so cells may land in one
+    taken |= {tuple(o["position"]) for o in hex_objects if o["type"] != "emp"}
+    open_hexes = [h for h in power_cell_zone(map_data.get("width", 0), map_data.get("height", 0))
+                  if tuple(h) not in taken and not is_hex_obstructed(map_data, h)]
+    cells = [{"type": "power_cell", "position": h, "created_turn": current_turn,
+              "created_by": None}
+             for h in rng.sample(open_hexes, min(count, len(open_hexes)))]
+    hex_objects.extend(cells)
+    return cells
+
+
+def collect_power_cells(robots: List[Dict], hex_objects: List[Dict],
+                        hex_objects_destroyed: List[Dict]):
+    """
+    An Engineer of either team sharing a hex with a power cell gains energy and the
+    cell is used up. An Engineer at full energy leaves the cell where it is.
+    """
+    for cell in [o for o in hex_objects if o["type"] == "power_cell"]:
+        taker = next((r for r in robots
+                      if r["position"] == cell["position"] and r["type"] == "engineer"
+                      and r["energy"] < ROBOT_TYPE_STATS["engineer"].max_energy), None)
+        if taker is None:
+            continue
+        taker["energy"] = min(taker["energy"] + POWER_CELL_ENERGY,
+                              ROBOT_TYPE_STATS["engineer"].max_energy)
+        hex_objects_destroyed.append(cell)
+        hex_objects[:] = [o for o in hex_objects if o is not cell]
+
+
+def collect_pickups(robots: List[Dict], hex_objects: List[Dict],
+                    hex_objects_destroyed: List[Dict]):
+    """Teammates collect their team's crates; Engineers collect power cells"""
+    collect_team_supply_drops(robots, hex_objects, hex_objects_destroyed)
+    collect_power_cells(robots, hex_objects, hex_objects_destroyed)
+
+
 # ==================== Core Turn Processing ====================
 
 def _object_at(hex_objects: List[Dict], position: List[int], obj_type: str) -> Optional[Dict]:
@@ -559,8 +630,8 @@ def process_turn_with_robots(
             }
             replay_rounds[round_num].append(replay_frame)
 
-            # Teammates collect crates they share a hex with
-            collect_team_supply_drops(robots, hex_objects, round_hex_objects_destroyed)
+            # Teammates collect crates, and Engineers power cells, they share a hex with
+            collect_pickups(robots, hex_objects, round_hex_objects_destroyed)
 
             # Check win condition
             if status == "win":
@@ -584,11 +655,15 @@ def process_turn_with_robots(
         hex_objects.extend(round_hex_objects_created)
         hex_objects_created_all.extend(round_hex_objects_created)
         # A crate dropped straight onto a teammate is collected at once
-        collect_team_supply_drops(robots, hex_objects, round_hex_objects_destroyed)
+        collect_pickups(robots, hex_objects, round_hex_objects_destroyed)
         hex_objects_destroyed_all.extend(round_hex_objects_destroyed)
 
         if winner:
             break
+
+    # New power cells drop near the center for the next turn
+    if winner is None:
+        hex_objects_created_all.extend(drop_power_cells(map_data, robots, hex_objects, turn))
 
     # Save updated robot states back to Redis
     redis_client.store_robots(game_id, robots)
